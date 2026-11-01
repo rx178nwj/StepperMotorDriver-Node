@@ -167,20 +167,25 @@ void drv_enable(bool on) { dlog(on ? 'N' : 'D'); }
 bool drv_is_enabled(void) { return false; }
 void drv_set_agc(bool on) { g_agc = on; g_agc_calls++; dlog(on ? 'A' : 'a'); }
 bool drv_get_agc(void) { return g_agc; }
-void drv_set_current_ma(uint16_t ma, uint32_t v) { (void)ma; (void)v; }
+/* 電流設定の記録（FR-DRV-06 の検査用） */
+static uint16_t g_cur_last;
+static unsigned g_cur_calls;
+static unsigned g_reset_calls;      /* drv_pulse_reset の呼び出し回数（FR-DRV-08） */
+void drv_set_current_ma(uint16_t ma, uint32_t v) { (void)v; g_cur_last = ma; g_cur_calls++; }
 void drv_set_current_min(void) {}
-void drv_pulse_reset(void) {}
+void drv_pulse_reset(void) { g_reset_calls++; }
 drv_fault_t drv_read_fault(void) { return g_lo_fault; }
 void drv_fault_irq_arm(bool a) { (void)a; g_arm_calls++; }
 
 static uint32_t g_vm_mv = 24000;
+static int16_t g_board_temp = 250;   /* 基板温度 [0.1 °C]（既定 25.0 °C） */
 void monitor_init(void) {}
 void monitor_sample(monitor_values_t *out, bool ad)
 {
     (void)ad;
     out->vdda_mv = 3300u;
     out->vm_mv = g_vm_mv;
-    out->board_temp_dc = 250;
+    out->board_temp_dc = g_board_temp;
     out->mcu_temp_dc = 300;
     out->ad_in_mv = 0xFFFFu;
 }
@@ -189,15 +194,32 @@ void position_init(void) {}
 void position_poll_10ms(uint32_t n) { (void)n; }
 static bool g_pos_valid;   /* position_valid の戻り値（自動 SYNC のテスト用） */
 bool position_valid(void) { return g_pos_valid; }
-uint16_t position_raw(void) { return 0xFFFFu; }
-uint8_t position_status_bits(void) { return 0; }
+/* position スタブの値（既定は無効時の値）。SYNC_POSITION の経路検査用に引数を記録する */
+static uint16_t g_raw = 0xFFFFu, g_shaft = 0xFFFFu;
+static uint8_t g_pstatus;
+static uint16_t g_axis_off;                         /* position_axis_count に渡された SENSOR_OFFSET */
+static bool g_sync_ok = true;                       /* position_sync_steps の戻り値（false = N が INT32_MAX 超） */
+static bool g_sync_calc;                            /* true なら要求仕様 FR-POS-06 の式で結果を計算する（false は 0） */
+static uint16_t g_sync_a, g_sync_gear, g_sync_spr;
+static uint8_t g_sync_ms;
+uint16_t position_raw(void) { return g_raw; }
+uint8_t position_status_bits(void) { return g_pstatus; }
 void position_pa7_set(uint8_t m, bool d) { (void)m; (void)d; }
-uint16_t position_axis_count(uint16_t r, uint16_t o) { (void)o; return r; }
-uint16_t position_shaft_angle(uint16_t r, uint16_t o) { (void)r; (void)o; return 0xFFFFu; }
+uint16_t position_axis_count(uint16_t r, uint16_t o) { g_axis_off = o; return r; }
+uint16_t position_shaft_angle(uint16_t r, uint16_t o) { (void)r; (void)o; return g_shaft; }
 bool position_sync_steps(uint16_t a, uint16_t g, uint16_t s, uint8_t m, int32_t *o)
 {
-    (void)a; (void)g; (void)s; (void)m;
+    g_sync_a = a; g_sync_gear = g; g_sync_spr = s; g_sync_ms = m;
+    if (!g_sync_ok) {
+        return false;
+    }
     *o = 0;
+    if (g_sync_calc) {
+        /* FR-POS-06: a × N / 4096 を四捨五入（N = GEAR_RATIO × STEPS_PER_REV × MICROSTEP） */
+        uint64_t n = (uint64_t)g * s * m;
+        uint64_t v = ((uint64_t)a * n * 2u + 4096u) / 8192u;
+        *o = (int32_t)(v >= n ? 0u : v);
+    }
     return true;
 }
 
@@ -209,8 +231,11 @@ bool ui_sw2(void) { return g_sw2; }
 
 void comm_init(uint8_t id) { (void)id; }
 void comm_poll(void) {}
-void comm_notify_fault(uint8_t s, uint8_t f) { (void)s; (void)f; }
-uint32_t comm_last_request_ms(void) { return 0; }
+static unsigned g_notify_calls;                     /* comm_notify_fault の呼び出し回数と最後の引数（FR-COM-10） */
+static uint8_t g_notify_state, g_notify_fault;
+static uint32_t g_last_req;                         /* comm_last_request_ms の戻り値 */
+void comm_notify_fault(uint8_t s, uint8_t f) { g_notify_calls++; g_notify_state = s; g_notify_fault = f; }
+uint32_t comm_last_request_ms(void) { return g_last_req; }
 uint32_t comm_activity_count(void) { return 0; }
 bool comm_bus_degraded(void) { return false; }
 
@@ -308,6 +333,14 @@ static void boot(void)
     g_vary = false;
     g_pos = 0;
     g_vm_mv = 24000;
+    g_board_temp = 250;
+    g_raw = g_shaft = 0xFFFFu;
+    g_pstatus = 0;
+    g_sync_ok = true;
+    g_sync_calc = false;
+    g_last_req = 0;
+    g_notify_calls = 0;
+    g_reset_calls = 0;
     g_awake = false;
     g_agc = false;              /* リセット直後は Low（FR-SYS-02） */
     g_agc_calls = g_arm_calls = 0;
@@ -2035,6 +2068,564 @@ static void test_home_blocks_auto_sync(void)
     CHECK(g_pos == 0);
 }
 
+/* ================================================================ 要件に対する追加試験（FR-MON・FR-COM-10・FR-POS・FR-DRV・FR-UI） */
+
+/* app.c の fault_bits は app_init で消えない（実機ではリセットで 0）ので、前の試験の FAULT が残っていたら
+ * FAULT → CLEAR_FAULT で消して、FAULT レジスタ 0 の DISABLED から始める */
+static void setup_clean(void)
+{
+    setup();
+    if (rd8(R_FAULT) != 0) {
+        CHECK(wr8(0x50, CMD_ENABLE) == RESULT_OK);
+        g_vm_mv = 0;
+        tick10(2);
+        CHECK(rd8(R_STATE) == APP_FAULT);
+        g_vm_mv = 24000;
+        tick10(6);
+        CHECK(wr8(0x50, CMD_CLEAR_FAULT) == RESULT_OK);
+        CHECK(rd8(R_FAULT) == 0);
+        CHECK(rd8(R_STATE) == APP_DISABLED);
+    }
+}
+
+static void to_enabled_clean(void)
+{
+    setup_clean();
+    CHECK(wr8(0x50, CMD_ENABLE) == RESULT_OK);
+    CHECK(rd8(R_STATE) == APP_ENABLED);
+}
+
+/* DISABLED から VM を落として NO_VM にする（vm_ok = false、スタンバイ） */
+static void to_no_vm(void)
+{
+    setup_clean();
+    g_vm_mv = 0;
+    tick10(3);
+    CHECK(rd8(R_STATE) == APP_NO_VM);
+    CHECK(!g_awake);
+}
+
+/* FR-MON-02・03: 異常（NO_VM）からの復帰はヒステリシスの内側（11.0〜27.5 V）、かつ 50 ms 安定してから */
+static void test_vm_recovery_hysteresis(void)
+{
+    /* 正常範囲（10.5〜28.0 V）の内側でもヒステリシス帯（10.5〜11.0、27.5〜28.0 V）では復帰しない */
+    static const uint32_t no[] = {0, 10499, 10600, 10999, 27501, 27900, 28001, 32000};
+    for (unsigned i = 0; i < sizeof no / sizeof no[0]; i++) {
+        to_no_vm();
+        g_vm_mv = no[i];
+        tick10(20);
+        CHECK(rd8(R_STATE) == APP_NO_VM);
+        CHECK(!g_awake);
+    }
+    static const uint32_t yes[] = {11001, 12000, 24000, 27499};
+    for (unsigned i = 0; i < sizeof yes / sizeof yes[0]; i++) {
+        to_no_vm();
+        g_vm_mv = yes[i];
+        tick10(5);
+        CHECK(rd8(R_STATE) == APP_DISABLED);
+        CHECK(g_awake);
+    }
+}
+
+/* FR-MON-03: 正常が 50 ms 続くまでスタンバイを解除しない。途中で乱れたら数え直す */
+static void test_vm_stable_50ms_before_wake(void)
+{
+    to_no_vm();
+    g_vm_mv = 24000;
+    tick10(4);                                /* 40 ms */
+    CHECK(rd8(R_STATE) == APP_NO_VM);
+    CHECK(!g_awake);
+    tick10(1);                                /* 50 ms */
+    CHECK(rd8(R_STATE) == APP_DISABLED);
+    CHECK(g_awake);
+
+    to_no_vm();
+    g_vm_mv = 24000;
+    tick10(4);
+    g_vm_mv = 0;
+    tick10(1);                                /* 乱れ */
+    g_vm_mv = 24000;
+    tick10(4);                                /* 乱れの後 40 ms */
+    CHECK(rd8(R_STATE) == APP_NO_VM);
+    CHECK(!g_awake);
+    tick10(1);
+    CHECK(rd8(R_STATE) == APP_DISABLED);
+}
+
+/* FR-MON-02・04: ENABLED 中の正常範囲は 10.5〜28.0 V。範囲内なら長く続けても FAULT にならない */
+static void test_vm_enabled_in_range(void)
+{
+    static const uint32_t ok[] = {10501, 10600, 11000, 24000, 27900, 27999};
+    for (unsigned i = 0; i < sizeof ok / sizeof ok[0]; i++) {
+        to_enabled_clean();
+        g_vm_mv = ok[i];
+        tick10(20);
+        CHECK(rd8(R_STATE) == APP_ENABLED);
+        CHECK(rd8(R_FAULT) == 0);
+    }
+}
+
+/* FR-MON-04: ENABLED 中の範囲外は 10 ms 周期で 2 回連続したとき FAULT。1 回だけでは遷移しない。
+ * FAULT ビットは bit3 = VM 低、bit4 = VM 高（レジスタ表 0x05） */
+static void test_vm_enabled_fault_two_consecutive(void)
+{
+    static const struct { uint32_t mv; uint8_t bit; } c[] = {
+        {10499, 0x08}, {5000, 0x08}, {0, 0x08}, {28001, 0x10}, {32000, 0x10},
+    };
+    for (unsigned i = 0; i < sizeof c / sizeof c[0]; i++) {
+        to_enabled_clean();
+        calls_clear();
+        dlog_clear();
+        g_vm_mv = c[i].mv;
+        tick10(1);
+        CHECK(rd8(R_STATE) == APP_ENABLED);   /* 1 回だけでは遷移しない */
+        CHECK(rd8(R_FAULT) == 0);
+        tick10(1);
+        CHECK(rd8(R_STATE) == APP_FAULT);
+        CHECK(rd8(R_FAULT) == c[i].bit);
+        CHECK(strchr(g_calls, 'E') != NULL);  /* パルス停止 */
+        CHECK(strchr(g_dlog, 'D') != NULL);   /* EN=Low */
+        CHECK(strchr(g_dlog, 'Z') != NULL);   /* スタンバイ */
+    }
+
+    /* 1 回だけ範囲外で、次が正常なら数え直す（交互に繰り返しても FAULT にならない） */
+    for (int high = 0; high <= 1; high++) {
+        to_enabled_clean();
+        for (int k = 0; k < 10; k++) {
+            g_vm_mv = high ? 28001 : 10499;
+            tick10(1);
+            g_vm_mv = 24000;
+            tick10(1);
+        }
+        CHECK(rd8(R_STATE) == APP_ENABLED);
+        CHECK(rd8(R_FAULT) == 0);
+    }
+}
+
+/* FR-MON-06・07: 基板温度 70 °C 以上で警告（STATUS bit5）、80 °C 以上で過熱異常（FAULT bit5）。ENABLED 中。
+ * 無効値（断線・短絡）は保護判定しない。MCU 温度は 0x14 に公開 */
+static void test_board_temp_warn_and_fault(void)
+{
+    to_enabled_clean();
+    g_board_temp = 699;
+    tick10(3);
+    CHECK((rd8(R_STATUS) & 0x20) == 0);
+    CHECK(rd8(R_STATE) == APP_ENABLED);
+    CHECK(rd16(0x12) == 699);                 /* BOARD_TEMP */
+    CHECK(rd16(0x14) == 300);                 /* MCU_TEMP（FR-MON-07） */
+
+    g_board_temp = 700;
+    tick10(3);
+    CHECK((rd8(R_STATUS) & 0x20) != 0);
+    CHECK(rd8(R_STATE) == APP_ENABLED);
+    CHECK(rd8(R_FAULT) == 0);
+
+    g_board_temp = 799;
+    tick10(3);
+    CHECK((rd8(R_STATUS) & 0x20) != 0);
+    CHECK(rd8(R_STATE) == APP_ENABLED);
+    CHECK(rd8(R_FAULT) == 0);
+
+    g_board_temp = 800;
+    tick10(1);
+    CHECK(rd8(R_STATE) == APP_FAULT);
+    CHECK(rd8(R_FAULT) == 0x20);
+    CHECK((rd8(R_STATUS) & 0x20) != 0);
+
+    to_enabled_clean();
+    g_board_temp = 1000;
+    tick10(1);
+    CHECK(rd8(R_STATE) == APP_FAULT);
+    CHECK(rd8(R_FAULT) == 0x20);
+
+    to_enabled_clean();
+    g_board_temp = TEMP_INVALID;
+    tick10(5);
+    CHECK(rd8(R_STATE) == APP_ENABLED);
+    CHECK(rd8(R_FAULT) == 0);
+    CHECK((rd8(R_STATUS) & 0x20) == 0);
+}
+
+/* FR-MON-09: 通信タイムアウト（COMM_TIMEOUT [ms]）を超えて CAN 要求がないと、MOVE_ABS 動作中でも減速停止する。0 = 無効 */
+static void test_comm_timeout_stops_move_abs(void)
+{
+    to_enabled_clean();
+    CHECK(wr16(0x26, 100) == RESULT_OK);
+    g_last_req = g_now;
+    CHECK(wr32(0x40, 100000) == RESULT_OK);
+    g_running = true;                         /* パルス出力中 */
+    calls_clear();
+    tick1(100);                               /* 最後の要求から 100 ms（超えていない） */
+    CHECK(strchr(g_calls, 'S') == NULL);
+    tick1(1);                                 /* 101 ms */
+    CHECK(strchr(g_calls, 'S') != NULL);      /* 減速停止 */
+    CHECK(strchr(g_calls, 'E') == NULL);      /* 急停止ではない */
+
+    /* 要求が届き続ければ止まらない */
+    to_enabled_clean();
+    CHECK(wr16(0x26, 100) == RESULT_OK);
+    g_last_req = g_now;
+    CHECK(wr32(0x40, 100000) == RESULT_OK);
+    g_running = true;
+    calls_clear();
+    for (int k = 0; k < 10; k++) {
+        tick1(50);
+        g_last_req = g_now;
+    }
+    CHECK(strchr(g_calls, 'S') == NULL);
+
+    /* 0 = 無効: 要求が長く途絶えても止まらない */
+    to_enabled_clean();
+    CHECK(rd16(0x26) == 0);
+    g_last_req = 0;
+    CHECK(wr32(0x40, 100000) == RESULT_OK);
+    g_running = true;
+    calls_clear();
+    tick1(700);
+    CHECK(strchr(g_calls, 'S') == NULL);
+}
+
+/* FR-COM-10: ENABLED → FAULT でちょうど 1 回通知（[STATE][FAULT]）。FAULT 継続中は再度通知しない */
+static void test_fault_notify_once(void)
+{
+    to_enabled_clean();
+    tick1(2);
+    CHECK(g_notify_calls == 0u);
+    g_vm_mv = 0;
+    tick10(2);
+    CHECK(rd8(R_STATE) == APP_FAULT);
+    tick1(1);
+    CHECK(g_notify_calls == 1u);
+    CHECK(g_notify_state == APP_FAULT);
+    CHECK(g_notify_fault == 0x08);
+    tick1(100);
+    tick10(10);
+    tick1(100);
+    CHECK(g_notify_calls == 1u);              /* FAULT 継続中は呼ばれない */
+
+    /* 解除して再び ENABLED → FAULT になれば、もう 1 回通知する */
+    g_vm_mv = 24000;
+    tick10(6);
+    CHECK(wr8(0x50, CMD_CLEAR_FAULT) == RESULT_OK);
+    CHECK(rd8(R_STATE) == APP_DISABLED);
+    tick1(2);
+    CHECK(g_notify_calls == 1u);
+    CHECK(wr8(0x50, CMD_ENABLE) == RESULT_OK);
+    tick1(2);
+    CHECK(g_notify_calls == 1u);
+    app_on_driver_fault_isr(DRV_FAULT_ISD);   /* LO による異常 */
+    tick1(1);
+    CHECK(rd8(R_STATE) == APP_FAULT);
+    CHECK(g_notify_calls == 2u);
+    CHECK(g_notify_state == APP_FAULT);
+    CHECK(g_notify_fault == 0x02);
+    tick1(50);
+    CHECK(g_notify_calls == 2u);
+}
+
+/* レジスタ 0x3E STEPS_PER_REV: 1〜65535。0 は CMD_RESULT=2 で反映しない */
+static void test_steps_per_rev_range(void)
+{
+    setup_clean();
+    CHECK(wr16(0x3E, 0) == RESULT_INVALID);
+    CHECK(rd8(R_CMD_RESULT) == RESULT_INVALID);
+    CHECK(rd16(0x3E) == 200);
+    CHECK(wr16(0x3E, 1) == RESULT_OK);
+    CHECK(rd16(0x3E) == 1);
+    CHECK(wr16(0x3E, 0) == RESULT_INVALID);
+    CHECK(rd16(0x3E) == 1);                   /* 直前の値のまま */
+    CHECK(wr16(0x3E, 65535) == RESULT_OK);
+    CHECK(rd16(0x3E) == 65535);
+    CHECK(rd8(R_CMD_RESULT) == RESULT_OK);
+}
+
+/* FR-POS-06: SYNC_POSITION は MOVING 中 CMD_RESULT=1、センサ無効 3、N が INT32_MAX 超 2。いずれも実行しない */
+static void test_sync_position_rejections(void)
+{
+    /* MOVING 中（センサが有効でも）は拒否 */
+    setup_clean();
+    g_pos_valid = true;
+    g_raw = 1024;
+    g_running = true;
+    calls_clear();
+    CHECK(wr8(0x50, CMD_SYNC_POSITION) == RESULT_REJECTED);
+    CHECK(rd8(R_CMD_RESULT) == RESULT_REJECTED);
+    CHECK(strchr(g_calls, 'P') == NULL);
+    CHECK((rd8(0x19) & 0x10) == 0);
+    g_running = false;
+
+    /* センサ無効は CMD_RESULT=3 */
+    setup_clean();
+    g_pos_valid = false;
+    calls_clear();
+    CHECK(wr8(0x50, CMD_SYNC_POSITION) == RESULT_FAILED);
+    CHECK(rd8(R_CMD_RESULT) == RESULT_FAILED);
+    CHECK(strchr(g_calls, 'P') == NULL);
+    CHECK((rd8(0x19) & 0x10) == 0);
+    CHECK(rd32(0x08) == 0);
+
+    /* N が INT32_MAX 超（position_sync_steps が false）は CMD_RESULT=2 */
+    setup_clean();
+    g_pos_valid = true;
+    g_raw = 1024;
+    g_sync_ok = false;
+    calls_clear();
+    CHECK(wr8(0x50, CMD_SYNC_POSITION) == RESULT_INVALID);
+    CHECK(rd8(R_CMD_RESULT) == RESULT_INVALID);
+    CHECK(strchr(g_calls, 'P') == NULL);
+    CHECK((rd8(0x19) & 0x10) == 0);
+}
+
+/* FR-POS-06: 成功時は POSITION = a × N / 4096（四捨五入、N = GEAR_RATIO × STEPS_PER_REV × MICROSTEP）、SENSOR_STATUS bit4 = 1。
+ * 換算の細部は test_position.c。ここでは設定値（ギヤ比・STEPS_PER_REV・分割・オフセット）が渡ることと反映先を確認する */
+static void test_sync_position_success(void)
+{
+    setup_clean();
+    g_pos_valid = true;
+    g_raw = 1024;
+    g_sync_calc = true;
+    CHECK((rd8(0x19) & 0x10) == 0);
+    CHECK(wr8(0x50, CMD_SYNC_POSITION) == RESULT_OK);
+    CHECK(rd8(R_CMD_RESULT) == RESULT_OK);
+    CHECK(g_sync_a == 1024 && g_sync_gear == 20 && g_sync_spr == 200 && g_sync_ms == 16);   /* 既定の設定 */
+    CHECK((int32_t)rd32(0x08) == 16000);      /* 1024 × 64000 / 4096 */
+    CHECK((rd8(0x19) & 0x10) != 0);
+
+    /* 設定を変えて同期し直す: ギヤ比 40、STEPS_PER_REV 400、分割 8、オフセット 100。N = 128000 */
+    CHECK(wr16(0x54, 40) == RESULT_OK);
+    CHECK(wr16(0x3E, 400) == RESULT_OK);
+    CHECK(wr8(0x24, 8) == RESULT_OK);
+    CHECK(wr16(0x56, 100) == RESULT_OK);
+    g_raw = 2048;
+    CHECK(wr8(0x50, CMD_SYNC_POSITION) == RESULT_OK);
+    CHECK(g_sync_gear == 40 && g_sync_spr == 400 && g_sync_ms == 8);
+    CHECK(g_axis_off == 100);
+    CHECK(g_sync_a == 2048);
+    CHECK((int32_t)rd32(0x08) == 64000);      /* 2048 × 128000 / 4096 */
+    CHECK((rd8(0x19) & 0x10) != 0);
+
+    /* ENABLED で停止中でも受け付ける */
+    to_enabled_clean();
+    g_pos_valid = true;
+    g_raw = 0;
+    g_sync_calc = true;
+    g_pos = 777;
+    CHECK(wr8(0x50, CMD_SYNC_POSITION) == RESULT_OK);
+    CHECK((int32_t)rd32(0x08) == 0);
+}
+
+/* SENSOR_STATUS（0x19）・SENSOR_RAW（0x1A）・SHAFT_ANGLE（0x1C）は position の値を反映。無効時は RAW・角度が 0xFFFF */
+static void test_sensor_registers(void)
+{
+    setup_clean();
+    CHECK(rd16(0x1A) == 0xFFFF);
+    CHECK(rd16(0x1C) == 0xFFFF);
+    CHECK(rd8(0x19) == 0);
+
+    g_pstatus = 0x01;                         /* 有効 */
+    g_raw = 1234;
+    g_shaft = 4500;
+    CHECK(rd8(0x19) == 0x01);
+    CHECK(rd16(0x1A) == 1234);
+    CHECK(rd16(0x1C) == 4500);
+    uint8_t b[5];
+    app_reg_read(0x19, 5, b);                 /* まとめて読んでも同じ */
+    CHECK(b[0] == 0x01 && (b[1] | (b[2] << 8)) == 1234 && (b[3] | (b[4] << 8)) == 4500);
+
+    g_pstatus = 0x01 | 0x02;                  /* 磁石が強すぎ（MH）も反映 */
+    CHECK(rd8(0x19) == 0x03);
+
+    g_pos_valid = true;                       /* SYNC_POSITION 後は bit4 が加わる */
+    CHECK(wr8(0x50, CMD_SYNC_POSITION) == RESULT_OK);
+    CHECK(rd8(0x19) == 0x13);
+
+    g_pstatus = 0;                            /* 無効に戻る */
+    g_raw = 0xFFFF;
+    g_shaft = 0xFFFF;
+    CHECK(rd16(0x1A) == 0xFFFF);
+    CHECK(rd16(0x1C) == 0xFFFF);
+}
+
+/* FR-DRV-06: 停止後 HOLD_DELAY 経過で保持電流へ切り替え、動作開始時は運転電流へ戻してから最初のパルスを出す
+ * （運転電流へ戻した後 CURRENT_SETTLE_MS 待つ） */
+static void test_hold_current_switching(void)
+{
+    to_enabled_clean();
+    CHECK(wr16(0x3C, 100) == RESULT_OK);      /* HOLD_DELAY = 100 ms */
+    CHECK(g_cur_last == 1000);                /* 有効にした直後は運転電流 */
+    CHECK((rd8(R_STATUS) & 0x40) == 0);
+    tick1(99);
+    CHECK(g_cur_last == 1000);
+    CHECK((rd8(R_STATUS) & 0x40) == 0);
+    tick1(1);
+    CHECK(g_cur_last == 500);                 /* 保持電流 */
+    CHECK((rd8(R_STATUS) & 0x40) != 0);       /* STATUS bit6 */
+
+    /* 動作開始: 運転電流へ戻してから、CURRENT_SETTLE_MS 経ってから最初のパルス */
+    g_sim = true;
+    CHECK(wr32(0x48, 500) == RESULT_OK);
+    tick1(1);
+    CHECK(g_cur_last == 1000);
+    CHECK((rd8(R_STATUS) & 0x40) == 0);
+    CHECK(!g_running);
+    tick1(CURRENT_SETTLE_MS - 1u);
+    CHECK(!g_running);                        /* まだ待ち */
+    tick1(1);
+    CHECK(g_running);
+
+    /* 動作中は保持電流にならない。停止後 HOLD_DELAY で保持電流 */
+    tick1(300);
+    CHECK(g_cur_last == 1000);
+    g_running = false;
+    tick1(99);
+    CHECK(g_cur_last == 1000);
+    tick1(1);
+    CHECK(g_cur_last == 500);
+}
+
+/* FR-DRV-08: 電気角初期化コマンドは停止中のみ（RESET パルスを出す）。動作中・原点復帰中は拒否 */
+static void test_reset_elec_angle_command(void)
+{
+    setup_clean();
+    CHECK(wr8(0x50, CMD_RESET_ELEC_ANGLE) == RESULT_OK);
+    CHECK(g_reset_calls == 1u);
+    CHECK(rd8(R_CMD_RESULT) == RESULT_OK);
+
+    CHECK(wr8(0x50, CMD_ENABLE) == RESULT_OK);   /* ENABLED で停止中も可 */
+    CHECK(wr8(0x50, CMD_RESET_ELEC_ANGLE) == RESULT_OK);
+    CHECK(g_reset_calls == 2u);
+
+    g_running = true;                            /* 動作中は拒否 */
+    CHECK(wr8(0x50, CMD_RESET_ELEC_ANGLE) == RESULT_REJECTED);
+    CHECK(rd8(R_CMD_RESULT) == RESULT_REJECTED);
+    CHECK(g_reset_calls == 2u);
+    g_running = false;
+
+    to_home_ready(true);                         /* 原点復帰中は拒否 */
+    CHECK(wr8(0x50, CMD_HOME_POS) == RESULT_OK);
+    tick1(3);
+    CHECK((rd8(R_INPUT) & 0x04) != 0);
+    CHECK(wr8(0x50, CMD_RESET_ELEC_ANGLE) == RESULT_REJECTED);
+    CHECK(g_reset_calls == 0u);
+}
+
+/* FR-UI-06: SWITCH1 + SWITCH2 同時 2 秒長押しで DISABLED ⇔ ENABLED。2 秒未満では切り替えない */
+static void test_chord_toggles_enable(void)
+{
+    setup_clean();
+    tick1(2);
+    g_sw1 = g_sw2 = true;
+    tick1(1990);                              /* 2 秒未満 */
+    CHECK(rd8(R_STATE) == APP_DISABLED);
+    g_sw1 = g_sw2 = false;
+    tick1(2);
+    CHECK(rd8(R_STATE) == APP_DISABLED);
+
+    calls_clear();
+    g_sw1 = g_sw2 = true;
+    tick1(1990);
+    CHECK(rd8(R_STATE) == APP_DISABLED);
+    tick1(20);                                /* 2 秒超 */
+    CHECK(rd8(R_STATE) == APP_ENABLED);
+    CHECK(rd8(R_CMD_RESULT) == RESULT_OK);
+    CHECK(strchr(g_calls, 'R') == NULL);      /* 同時押しではジョグしない */
+    tick1(2100);                              /* 押し続けても繰り返さない */
+    CHECK(rd8(R_STATE) == APP_ENABLED);
+    g_sw1 = g_sw2 = false;
+    tick1(2);
+    CHECK(rd8(R_STATE) == APP_ENABLED);
+    CHECK(strchr(g_calls, 'R') == NULL);
+
+    /* ENABLED → DISABLED */
+    g_sw1 = g_sw2 = true;
+    tick1(1990);
+    CHECK(rd8(R_STATE) == APP_ENABLED);
+    tick1(20);
+    CHECK(rd8(R_STATE) == APP_DISABLED);
+    g_sw1 = g_sw2 = false;
+    tick1(2);
+    CHECK(rd8(R_STATE) == APP_DISABLED);
+}
+
+/* FR-UI-06: FAULT 中は同時 2 秒長押しで異常解除 */
+static void test_chord_clears_fault(void)
+{
+    to_enabled_clean();
+    g_vm_mv = 0;
+    tick10(2);
+    CHECK(rd8(R_STATE) == APP_FAULT);
+    g_vm_mv = 24000;
+    tick10(6);                                /* 原因を取り除く */
+    CHECK(rd8(R_STATE) == APP_FAULT);
+    tick1(2);
+    g_sw1 = g_sw2 = true;
+    tick1(1990);
+    CHECK(rd8(R_STATE) == APP_FAULT);         /* 2 秒未満 */
+    CHECK(rd8(R_FAULT) == 0x08);
+    tick1(20);
+    CHECK(rd8(R_STATE) == APP_DISABLED);
+    CHECK(rd8(R_FAULT) == 0);
+    g_sw1 = g_sw2 = false;
+    tick1(2);
+    CHECK(rd8(R_STATE) == APP_DISABLED);
+}
+
+/* FR-UI-05: SWITCH1/SWITCH2 を単独で押している間、ジョグ速度で回転（FLAGS bit1 有効時）。離すと減速停止 */
+static void test_switch_jog(void)
+{
+    to_enabled_clean();                             /* 既定の FLAGS = 0x02（ローカルジョグ有効） */
+    tick1(2);
+    calls_clear();
+    g_sw1 = true;
+    tick1(3);
+    CHECK(strcmp(g_calls, "R") == 0);
+    CHECK(g_run == 1600);                     /* JOG_SPEED の既定 */
+    CHECK((rd8(R_STATUS) & 0x08) != 0);       /* STATUS bit3 = SWITCH1 */
+    g_sw1 = false;
+    tick1(2);
+    CHECK(strcmp(g_calls, "RS") == 0);
+    calls_clear();
+    g_sw2 = true;
+    tick1(3);
+    CHECK(strcmp(g_calls, "R") == 0);
+    CHECK(g_run == -1600);
+    CHECK((rd8(R_STATUS) & 0x10) != 0);       /* STATUS bit4 = SWITCH2 */
+    g_sw2 = false;
+    tick1(2);
+    CHECK(strcmp(g_calls, "RS") == 0);
+
+    /* ジョグ速度の設定が反映される */
+    CHECK(wr32(0x38, 700) == RESULT_OK);
+    calls_clear();
+    g_sw1 = true;
+    tick1(2);
+    CHECK(g_run == 700);
+    g_sw1 = false;
+    tick1(2);
+
+    /* FLAGS bit1 = 0（ジョグ無効）では回転しない */
+    CHECK(wr8(0x25, 0x00) == RESULT_OK);
+    calls_clear();
+    g_sw1 = true;
+    tick1(3);
+    g_sw1 = false;
+    tick1(2);
+    g_sw2 = true;
+    tick1(3);
+    g_sw2 = false;
+    tick1(2);
+    CHECK(strchr(g_calls, 'R') == NULL);
+
+    /* DISABLED 中も回転しない */
+    setup_clean();
+    calls_clear();
+    g_sw1 = true;
+    tick1(3);
+    g_sw1 = false;
+    tick1(2);
+    CHECK(strchr(g_calls, 'R') == NULL);
+}
+
 int main(void)
 {
     printf("test_app: app.c register tests\n");
@@ -2090,6 +2681,22 @@ int main(void)
     RUN(test_home_abort_by_comm_timeout);
     RUN(test_home_rejects_operations);
     RUN(test_home_blocks_auto_sync);
+    RUN(test_vm_recovery_hysteresis);
+    RUN(test_vm_stable_50ms_before_wake);
+    RUN(test_vm_enabled_in_range);
+    RUN(test_vm_enabled_fault_two_consecutive);
+    RUN(test_board_temp_warn_and_fault);
+    RUN(test_comm_timeout_stops_move_abs);
+    RUN(test_fault_notify_once);
+    RUN(test_steps_per_rev_range);
+    RUN(test_sync_position_rejections);
+    RUN(test_sync_position_success);
+    RUN(test_sensor_registers);
+    RUN(test_hold_current_switching);
+    RUN(test_reset_elec_angle_command);
+    RUN(test_chord_toggles_enable);
+    RUN(test_chord_clears_fault);
+    RUN(test_switch_jog);
 
     printf("%d checks, %d failed\n", g_checks, g_fail);
     return g_fail ? 1 : 0;

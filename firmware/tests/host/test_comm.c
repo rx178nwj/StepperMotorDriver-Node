@@ -543,6 +543,22 @@ static void test_invalid_request(void)
     }
 }
 
+/* DLC 0・1 の要求は REG を含まないので、REG=0 として [0xFF][0x00][2] を返す（FR-COM-07） */
+static void test_invalid_request_dlc01_reg0(void)
+{
+    for (uint8_t board = 0; board <= 7u; board += 7u) {
+        setup(board);
+        static const uint8_t ops[] = {COMM_OP_READ, COMM_OP_WRITE, 0x00, 0x7F, 0xFF};
+        for (unsigned i = 0; i < sizeof ops; i++) {
+            /* 2 バイト目以降に 0 以外を置いても REG には漏れない */
+            const uint8_t d[8] = {ops[i], 0x31, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01};
+            check_error(board, 1, d, 1, 0x00);
+        }
+        const uint8_t d0[8] = {COMM_OP_READ, 0x31, 0x01};
+        check_error(board, 0, d0, 1, 0x00);
+    }
+}
+
 /* ---------------------------------------------------------------- ブロードキャスト（FR-COM-09） */
 
 static void test_broadcast(void)
@@ -1055,6 +1071,7 @@ int main(void)
     RUN(test_write);
     RUN(test_read);
     RUN(test_invalid_request);
+    RUN(test_invalid_request_dlc01_reg0);
     RUN(test_broadcast);
     RUN(test_fault_notify);
     RUN(test_tx_mailbox_full);

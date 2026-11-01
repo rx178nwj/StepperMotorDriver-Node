@@ -11,6 +11,7 @@
 #   test_bootjump : bootjump.c（移行フラグの判定。ROM へ飛ぶ部分は test_bootjump.c 内の偽物）
 #   test_diag     : diag.c（診断値。リセット要因・ループ周期・スタック使用量。diag.c を #include して static 変数を直接見る）
 #   test_j10      : j10.c（PA15/PA1 の切り替え・エンコーダ・HOME 入力。GPIOA・TIM2 はスタブのレジスタの実体）
+#   test_drv      : drv.c（ステップ分割の DMODE・電流の DAC コード換算・LO の判定。GPIOA/B はスタブのレジスタの実体、DAC は test_drv.c 内の偽物）
 # どれかが失敗したら非 0 で終わる。
 set -e
 here=$(cd "$(dirname "$0")" && pwd)
@@ -55,8 +56,10 @@ $cc $flags     -I"$here/stubs" -I"$here" -I"$app/Inc"     "$here/test_bootjump.c
 
 $cc $flags     -I"$here/stubs" -I"$here" -I"$app/Inc"     "$here/test_diag.c"     -o "$out/test_diag"
 
+$cc $flags     -I"$here/stubs" -I"$here" -I"$app/Inc"     "$here/test_drv.c" "$here/stubs_hw.c" "$app/Src/drv.c"     -o "$out/test_drv"
+
 rc=0
-for t in test_usb test_position test_stepper test_settings test_comm test_app test_home test_j10 test_bootjump test_diag; do
+for t in test_usb test_position test_stepper test_settings test_comm test_app test_home test_j10 test_bootjump test_diag test_drv; do
     echo "=== $t"
     "$out/$t" || rc=1
 done

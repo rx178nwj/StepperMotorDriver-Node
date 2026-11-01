@@ -8,6 +8,7 @@
 #   test_home     : home.c（原点復帰の状態機械。ハードウェアに触れない純粋な関数）
 #   test_diag     : diag.c（診断値。リセット要因・ループ周期・スタック使用量。diag.c を #include して static 変数を直接見る）
 #   test_j10      : j10.c（PA15/PA1 の切り替え・エンコーダ・HOME 入力。GPIOA・TIM2 はスタブのレジスタの実体）
+#   test_drv      : drv.c（ステップ分割の DMODE・電流の DAC コード換算・LO の判定。GPIOA/B はスタブのレジスタの実体、DAC は test_drv.c 内の偽物）
 # 必要なもの: gcc（MinGW-w64 / MSYS2 / Linux の gcc など。GNU 拡張のインラインアセンブラを使うため gcc 系）。
 # FW 本体の ARM ビルド（firmware/CMakeLists.txt）とは独立。成果物は build/ に出る。
 # どれかが失敗したら非 0 で終わる。
@@ -86,8 +87,14 @@ if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     -o "$out\test_diag.exe"
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+# drv.c（DMODE・電流換算。DAC は test_drv.c 内の偽物）
+& $cc @common @inc `
+    "$here\test_drv.c" "$here\stubs_hw.c" "$app\Src\drv.c" `
+    -o "$out\test_drv.exe"
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
 $rc = 0
-foreach ($t in 'test_usb', 'test_position', 'test_stepper', 'test_settings', 'test_comm', 'test_app', 'test_home', 'test_j10', 'test_bootjump', 'test_diag') {
+foreach ($t in 'test_usb', 'test_position', 'test_stepper', 'test_settings', 'test_comm', 'test_app', 'test_home', 'test_j10', 'test_bootjump', 'test_diag', 'test_drv') {
     Write-Host "=== $t"
     & "$out\$t.exe"
     if ($LASTEXITCODE -ne 0) { $rc = $LASTEXITCODE }

@@ -16,6 +16,7 @@ typedef struct {
     uint32_t MODER;  /* j10.c が直接設定する（00 入力、01 出力、10 AF、11 アナログ） */
     uint32_t PUPDR;  /* 00 なし、01 プルアップ、10 プルダウン */
     uint32_t AFR[2]; /* 代替機能（1 ピン 4 ビット） */
+    uint32_t ODR;    /* 出力レベル（drv.c の drv_is_enabled・drv_get_agc が読む。テストが設定する） */
 } GPIO_TypeDef;
 
 typedef struct {
@@ -268,5 +269,40 @@ HAL_StatusTypeDef HAL_FLASH_Unlock(void);
 HAL_StatusTypeDef HAL_FLASH_Lock(void);
 HAL_StatusTypeDef HAL_FLASH_Program(uint32_t type, uint32_t address, uint64_t data);
 HAL_StatusTypeDef HAL_FLASHEx_Erase(FLASH_EraseInitTypeDef *init, uint32_t *page_error);
+
+/* ---- DAC・EXTI（drv.c）。実体は test_drv.c（DAC への書き込み値を記録する） ---- */
+typedef struct {
+    uint32_t reserved;
+} DAC_TypeDef;
+
+extern DAC_TypeDef g_dac1;
+#define DAC1 (&g_dac1)
+#define __HAL_RCC_DAC1_CLK_ENABLE()  ((void)0)
+
+typedef struct {
+    DAC_TypeDef *Instance;
+} DAC_HandleTypeDef;
+
+typedef struct {
+    uint32_t DAC_SampleAndHold, DAC_Trigger, DAC_OutputBuffer, DAC_ConnectOnChipPeripheral, DAC_UserTrimming;
+} DAC_ChannelConfTypeDef;
+
+#define DAC_SAMPLEANDHOLD_DISABLE  0u
+#define DAC_TRIGGER_NONE           0u
+#define DAC_OUTPUTBUFFER_ENABLE    0u
+#define DAC_CHIPCONNECT_DISABLE    0u
+#define DAC_TRIMMING_FACTORY       0u
+#define DAC_CHANNEL_1              0u
+#define DAC_ALIGN_12B_R            0u
+
+HAL_StatusTypeDef HAL_DAC_Init(DAC_HandleTypeDef *h);
+HAL_StatusTypeDef HAL_DAC_ConfigChannel(DAC_HandleTypeDef *h, DAC_ChannelConfTypeDef *c, uint32_t ch);
+HAL_StatusTypeDef HAL_DAC_SetValue(DAC_HandleTypeDef *h, uint32_t ch, uint32_t align, uint32_t data);
+HAL_StatusTypeDef HAL_DAC_Start(DAC_HandleTypeDef *h, uint32_t ch);
+
+#define EXTI2_IRQn  8
+#define EXTI3_IRQn  9
+#define __HAL_GPIO_EXTI_CLEAR_IT(p)  ((void)(p))
+void HAL_GPIO_EXTI_Callback(uint16_t pin);
 
 #endif /* STM32L4XX_HAL_H */
