@@ -10935,6 +10935,16 @@
 		)
 		(uuid "5860f181-e588-42cd-8447-f7d56f61d120")
 	)
+	(text "GREEN\n"
+		(exclude_from_sim no)
+		(at 252.222 237.998 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+		)
+		(uuid "5a82d030-f40d-4b41-b701-d6b122abfdfb")
+	)
 	(text "USB FS DEVICE / SELF-POWERED\nUSB_VBUS isolated from board +5V (no backfeed).\nPA9: GPIO VBUS detect; enable USB only with VBUS.\nVDDUSB = +3V3; enable PWR_CR2.USV in firmware.\nInternal D+ pull-up / termination. 90-ohm differential PCB pair."
 		(exclude_from_sim no)
 		(at 590.804 177.8 0)
@@ -10944,6 +10954,16 @@
 			)
 		)
 		(uuid "5ef820d6-e4ff-4dd1-b53e-6c9b3dfa18fa")
+	)
+	(text "YELLOW\n"
+		(exclude_from_sim no)
+		(at 286.004 237.744 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+		)
+		(uuid "61f6bd00-fe88-46b5-b9ca-14eaf31edd7e")
 	)
 	(text "OSCM: R23=5.1k, C20=270pF; ~67kHz.\nPlace close to pin35. DRV_VCC: internal 5V, setting circuits only."
 		(exclude_from_sim no)
@@ -11035,6 +11055,16 @@
 		)
 		(uuid "ad7260c7-3c81-4170-b315-5ad6ddc6255a")
 	)
+	(text "RED"
+		(exclude_from_sim no)
+		(at 344.17 239.014 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+		)
+		(uuid "ae5854af-cf94-42dc-aaaa-1a618f0f335e")
+	)
 	(text "AS5600 external sensor / 3.3V I2C\nSTM32 I2C1: PB6=SCL, PB7=SDA (AF4)\nJ5: 1=3V3, 2=GND, 3=SCL, 4=SDA\nFit one set of pull-ups on the bus."
 		(exclude_from_sim no)
 		(at 606.298 243.332 0)
@@ -11044,6 +11074,16 @@
 			)
 		)
 		(uuid "af8b1e7f-4af8-4d68-adea-5d058a41137c")
+	)
+	(text "BLUE"
+		(exclude_from_sim no)
+		(at 313.69 237.998 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+		)
+		(uuid "b55d8105-7bfc-4308-ab51-39f3953b10b6")
 	)
 	(text "J8: 1=3V3 VTref, 2=SWDIO, 3=GND\n4=SWCLK, 5=NRST, 6=SWO\nVTref: target voltage sense, no debugger power injection."
 		(exclude_from_sim no)
@@ -11065,9 +11105,29 @@
 		)
 		(uuid "c1bc90f0-d7fa-434b-8beb-d37fddd74ec4")
 	)
+	(text "ORG"
+		(exclude_from_sim no)
+		(at 760.984 360.426 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+		)
+		(uuid "c6d972ab-5f61-4940-bf04-dc0d845f5216")
+	)
+	(text "GREEN\n"
+		(exclude_from_sim no)
+		(at 780.288 360.426 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+		)
+		(uuid "d56a761d-7b46-48d8-b3a9-c687041b6d6e")
+	)
 	(text "MCU: internal HSI/MSI; USB HSI48 + CRS/SOF.\nPH0/PH1: no external HSE. PC14/PC15 are GPIO, no LSE.\nBOOT0 = PH3 pin44 (PB8_BOOT); PB8 pin45 = DRV_AGC0.\nVDDA/VREF+ share pin9; disable VREFBUF output.\nC38: VBAT 100nF; C39: VDDA 10nF; C40: VDDUSB 1uF.\nPlace bypass capacitors close to their assigned MCU pins.\nNC GPIOs: PA1, PA7, PB2, PA15, PB4, PB5."
 		(exclude_from_sim no)
-		(at 238.76 271.78 0)
+		(at 297.18 272.034 0)
 		(effects
 			(font
 				(size 1.27 1.27)
@@ -23510,88 +23570,6 @@
 		)
 	)
 	(symbol
-		(lib_id "Connector_Generic:Conn_01x02")
-		(at 590.55 302.26 0)
-		(unit 1)
-		(body_style 1)
-		(exclude_from_sim no)
-		(in_bom yes)
-		(on_board yes)
-		(in_pos_files yes)
-		(dnp no)
-		(fields_autoplaced yes)
-		(uuid "428ebab3-a906-4deb-9129-c7ecc76bd4a2")
-		(property "Reference" "J8"
-			(at 593.09 302.2599 0)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-				(justify left)
-			)
-		)
-		(property "Value" "POWER 12-24V / >=10A (1=VIN,2=PGND)"
-			(at 593.09 304.7999 0)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-				(justify left)
-			)
-		)
-		(property "Footprint" "Connector_JST:JST_VH_B2P-VH_1x02_P3.96mm_Vertical"
-			(at 590.55 302.26 0)
-			(hide yes)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(property "Datasheet" ""
-			(at 590.55 302.26 0)
-			(hide yes)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(property "Description" "Generic connector, single row, 01x02, script generated (kicad-library-utils/schlib/autogen/connector/)"
-			(at 590.55 302.26 0)
-			(hide yes)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(pin "1"
-			(uuid "65078f96-32f4-470a-8c7a-97e0afb64237")
-		)
-		(pin "2"
-			(uuid "7e875ea6-7b18-471a-ba74-4f336321af5a")
-		)
-		(instances
-			(project "schematic_NEMA23"
-				(path "/9fdd081c-730e-4fc3-b866-b3cdf49e5309"
-					(reference "J8")
-					(unit 1)
-				)
-			)
-		)
-	)
-	(symbol
 		(lib_id "power:GNDA")
 		(at 297.18 149.86 270)
 		(unit 1)
@@ -29072,6 +29050,88 @@
 			(project "schematic_NEMA23"
 				(path "/9fdd081c-730e-4fc3-b866-b3cdf49e5309"
 					(reference "MOTVREF_TP2")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(symbol
+		(lib_id "Connector_Generic:Conn_01x02")
+		(at 590.55 304.8 0)
+		(mirror x)
+		(unit 1)
+		(body_style 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(in_pos_files yes)
+		(dnp no)
+		(uuid "9190cbdf-a981-48c8-ba93-dcdb01f1c103")
+		(property "Reference" "J8"
+			(at 593.09 304.8001 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left)
+			)
+		)
+		(property "Value" "POWER 12-24V / >=10A (1=VIN,2=PGND)"
+			(at 593.09 302.2601 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left)
+			)
+		)
+		(property "Footprint" "Connector_JST:JST_VH_B2P-VH_1x02_P3.96mm_Vertical"
+			(at 590.55 304.8 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Datasheet" ""
+			(at 590.55 304.8 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Description" "Generic connector, single row, 01x02, script generated (kicad-library-utils/schlib/autogen/connector/)"
+			(at 590.55 304.8 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(pin "1"
+			(uuid "aa2ff32e-ebcb-4469-bdac-ec0c77c81aab")
+		)
+		(pin "2"
+			(uuid "74809188-acce-4cd3-a865-d99515e21dd5")
+		)
+		(instances
+			(project "schematic_NEMA23"
+				(path "/9fdd081c-730e-4fc3-b866-b3cdf49e5309"
+					(reference "J8")
 					(unit 1)
 				)
 			)

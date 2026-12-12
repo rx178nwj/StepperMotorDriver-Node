@@ -4,6 +4,9 @@
 	(generator_version "10.0")
 	(uuid "9fdd081c-730e-4fc3-b866-b3cdf49e5309")
 	(paper "A1")
+	(title_block
+		(date "2026-11-02")
+	)
 	(lib_symbols
 		(symbol "5077CR-16SMC2-BK-TR:5077CR-16SMC2-BK-TR"
 			(pin_names
@@ -11007,6 +11010,16 @@
 		)
 		(uuid "5ef820d6-e4ff-4dd1-b53e-6c9b3dfa18fa")
 	)
+	(text "Red"
+		(exclude_from_sim no)
+		(at 347.98 239.014 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+		)
+		(uuid "6960c1c5-d410-4832-a2a8-6818a6f87893")
+	)
 	(text "OSCM: R23=5.1k, C20=270pF; ~67kHz.\nPlace close to pin35. DRV_VCC: internal 5V, setting circuits only."
 		(exclude_from_sim no)
 		(at 299.974 449.58 0)
@@ -11027,6 +11040,16 @@
 		)
 		(uuid "8005909f-5a06-41ec-8f0d-b51314dc6b96")
 	)
+	(text "Green"
+		(exclude_from_sim no)
+		(at 780.542 367.284 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+		)
+		(uuid "884feed0-efcc-48d6-a283-bb625f3c07d1")
+	)
 	(text "STM32L433 IC4 <-> TB67S249 IC2 - stm32l433_tb67s249_connection.md"
 		(exclude_from_sim no)
 		(at 125.73 319.532 0)
@@ -11036,6 +11059,16 @@
 			)
 		)
 		(uuid "887b055a-302b-476d-9dd6-54adf497d51e")
+	)
+	(text "Red"
+		(exclude_from_sim no)
+		(at 760.222 366.014 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+		)
+		(uuid "8cddd0fe-7f14-4a57-a9e6-f69f8fa5b0e6")
 	)
 	(text "EXTERNAL FIRST / USB BACKUP"
 		(exclude_from_sim no)
@@ -11089,7 +11122,7 @@
 	)
 	(text "BOOT0 uses existing boot switch/pulldown (PB8_BOOT net name is legacy).\nUse HSI/MSI internal clock for USB standalone startup."
 		(exclude_from_sim no)
-		(at 223.52 276.86 0)
+		(at 199.898 272.542 0)
 		(effects
 			(font
 				(size 1.27 1.27)
@@ -11127,6 +11160,16 @@
 		)
 		(uuid "af8b1e7f-4af8-4d68-adea-5d058a41137c")
 	)
+	(text "Yellow"
+		(exclude_from_sim no)
+		(at 319.278 238.252 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+		)
+		(uuid "b83d80e0-436b-48b5-87fc-aa2f12470e5d")
+	)
 	(text "J8: 1=3V3 VTref, 2=SWDIO, 3=GND\n4=SWCLK, 5=NRST, 6=SWO\nVTref: target voltage sense, no debugger power injection."
 		(exclude_from_sim no)
 		(at 419.1 78.74 0)
@@ -11147,9 +11190,29 @@
 		)
 		(uuid "c1bc90f0-d7fa-434b-8beb-d37fddd74ec4")
 	)
+	(text "Blue"
+		(exclude_from_sim no)
+		(at 287.02 236.22 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+		)
+		(uuid "c735b426-f769-4ada-af0e-173efec79c42")
+	)
+	(text "Green"
+		(exclude_from_sim no)
+		(at 254.762 235.966 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+		)
+		(uuid "ca882324-888a-4a61-af64-7f12efe097d0")
+	)
 	(text "MCU: internal HSI/MSI; USB HSI48 + CRS/SOF.\nPH0/PH1: no external HSE. PC14/PC15 are GPIO, no LSE.\nBOOT0 = PH3 pin44 (PB8_BOOT); PB8 pin45 = DRV_AGC0.\nVDDA/VREF+ share pin9; disable VREFBUF output.\nC38: VBAT 100nF; C39: VDDA 10nF; C40: VDDUSB 1uF.\nPlace bypass capacitors close to their assigned MCU pins.\nNC GPIOs: PA1, PA7, PB2, PA15, PB4, PB5."
 		(exclude_from_sim no)
-		(at 238.76 271.78 0)
+		(at 199.644 258.572 0)
 		(effects
 			(font
 				(size 1.27 1.27)
@@ -36001,7 +36064,7 @@
 				(justify left bottom)
 			)
 		)
-		(property "Value" "3.3k"
+		(property "Value" "10k"
 			(at 756.92 353.06 0)
 			(show_name no)
 			(do_not_autoplace no)
