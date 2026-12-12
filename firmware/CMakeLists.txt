@@ -109,6 +109,13 @@ if(FW_TEST_POWERON)
     )
 endif()
 
+# LED 点灯試験モード。製品には書き込まない
+option(FW_TEST_LED "LED lighting test mode" OFF)
+if(FW_TEST_LED)
+    message(WARNING "FW_TEST_LED=ON: LED test firmware")
+    target_compile_definitions(${CMAKE_PROJECT_NAME} PRIVATE FW_TEST_LED)
+endif()
+
 # Remove wrong libob.a library dependency when using cpp files
 list(REMOVE_ITEM CMAKE_C_IMPLICIT_LINK_LIBRARIES ob)
 

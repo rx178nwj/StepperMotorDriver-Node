@@ -40,6 +40,14 @@
                 "FW_TEST_POWERON": "ON",
                 "FW_TEST_POWERON_PREINIT_MS": "5000"
             }
+        },
+        {
+            "name": "TestLed",
+            "inherits": "default",
+            "cacheVariables": {
+                "CMAKE_BUILD_TYPE": "Release",
+                "FW_TEST_LED": "ON"
+            }
         }
     ],
     "buildPresets": [
@@ -58,6 +66,10 @@
         {
             "name": "TestPowerOnHold",
             "configurePreset": "TestPowerOnHold"
+        },
+        {
+            "name": "TestLed",
+            "configurePreset": "TestLed"
         }
     ]
 }

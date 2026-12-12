@@ -6,6 +6,7 @@
 #define COMM_FLASH_MS    50u
 #define FAULT_BLINK_MS   200u
 #define FAULT_GAP_MS     1000u
+#define LED_TEST_STEP_MS 1000u   /* LED 点灯試験の 1 ステップ時間 */
 
 typedef struct {
     bool stable;
@@ -58,6 +59,16 @@ static bool fault_pattern(uint32_t now, uint8_t code)
 
 void ui_update(uint32_t now, const ui_view_t *v)
 {
+#ifdef FW_TEST_LED
+    /* LED 点灯試験: MCU→COMM→RUN→FAULT→全点灯→全消灯 を繰り返す */
+    (void)v;
+    uint32_t step = (now / LED_TEST_STEP_MS) % 6u;
+    board_pin_write(LED_MCU_PORT, LED_MCU_PIN, step == 0u || step == 4u);
+    board_pin_write(LED_COMM_PORT, LED_COMM_PIN, step == 1u || step == 4u);
+    board_pin_write(LED_RUN_PORT, LED_RUN_PIN, step == 2u || step == 4u);
+    board_pin_write(LED_FAULT_PORT, LED_FAULT_PIN, step == 3u || step == 4u);
+    return;
+#endif
     board_pin_write(LED_MCU_PORT, LED_MCU_PIN, (now % 1000u) < 500u);
 
     bool run;
