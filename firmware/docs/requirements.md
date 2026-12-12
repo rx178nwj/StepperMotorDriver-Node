@@ -5,7 +5,9 @@
 | 対象基板 | SteppingMotorDriver_NEMA23（`schematic/schematic.kicad_sch` 2026-10-11 版） |
 | MCU | STM32L433CCU6（UFQFPN48、Flash 256KB / SRAM 64KB）＝回路図参照 IC2 |
 | モータドライバ | TB67S249FTG＝回路図参照 IC1 |
-| 版 | 0.14（2026-11-01：実装との差を文書側で解消） |
+| 版 | 0.15（2026-12-12：SHAFT_ANGLE・軸カウントを符号付き化） |
+
+**0.15 での変更**：AS5600 の初期位置は組付け次第で決まるため、角度の折り返しを SENSOR_OFFSET（原点）の反対側へ移した。(1) FR-POS-05：軸カウント `a = ((RAW − SENSOR_OFFSET + 2048) & 0x0FFF) − 2048`（符号付き、−2048〜+2047）、SHAFT_ANGLE は符号付き 16bit（int16、−18000〜+17999）。(2) レジスタ 0x1C SHAFT_ANGLE の無効値を 0xFFFF から 0x8000 に変更（0xFFFF は −0.01° と衝突するため）。FR-POS-04 の無効時の値も同様。(3) FR-POS-06：SYNC_POSITION は符号付きの a から換算し、結果も符号付き（概ね −N/2〜N/2−1）。(4) FR-POS-07：0 跨ぎ対策のための SENSOR_OFFSET のずらしは不要。USB 名前表の `shaft_angle` は u16 から i16 に変更。
 
 **0.14 での変更**：実装との差を文書側で解消した（仕様の変更ではなく、実装に合わせた明記・訂正）。(1) FR-MON-09：ローカルジョグ（SW1/SW2 押下中のジョグ）の動作中は通信タイムアウトによる停止の対象外。(2) FR-MON-08：温度異常は基板温度が過熱警告値（70 °C）未満になるまで CLEAR_FAULT を受け付けない（ヒステリシス）。(3) FR-MON-06・3.5 節：過熱異常は DISABLED・ENABLED のどちらでも発生する。(4) FR-COM-12：送信メールボックスが満杯の間の異常通知は破棄せず 1 件保留し、空き次第送る。(5) レジスタ 0x1C SHAFT_ANGLE から「方向反転を反映」を削除（FR-POS-05 のとおりファームウェアでは反転しない）。(6) 2.1 のピン表：LO1/LO2 の EXTI は立ち下がりエッジ（FR-MON-05）。(7) レジスタ 0x19 SENSOR_STATUS の bit0〜2 の説明を FR-POS-04 と実装に整合。
 
@@ -271,7 +273,7 @@ LO1/LO2 の意味（データシート）：
 | 0x18 | CONFIG_STATUS | u8 | R | bit0 起動時に保存設定を読み込んだ、bit1 未保存の変更あり、bit2 直前の保存に失敗、bit3 保存値を補正した |
 | 0x19 | SENSOR_STATUS | u8 | R | bit0 有効（3 回連続で失敗していない状態で、最後に成功した読み出しで磁石を検出）、bit1 磁石が強すぎ（MH）、bit2 磁石が弱すぎ（ML）（bit1・2 は最後に成功した読み出しの値で、3 回連続で失敗して無効になると 0。FR-POS-04）、bit3 センサ応答なし（3 回連続で失敗）、bit4 初期位置確定済み（SYNC_POSITION 実行済み）、bit5 Z 入力レベル（PA7_MODE=2 のとき。1=High、それ以外は 0） |
 | 0x1A | SENSOR_RAW | u16 | R | AS5600 の RAW ANGLE（0〜4095）。無効時は 0xFFFF |
-| 0x1C | SHAFT_ANGLE | u16 | R | 出力軸角度 [0.01°]（0〜35999）。原点オフセットを反映（方向反転はファームウェアでは行わない。FR-POS-05）。無効時は 0xFFFF |
+| 0x1C | SHAFT_ANGLE | i16 | R | 出力軸角度 [0.01°]（符号付き、−18000〜+17999）。原点オフセットを反映（方向反転はファームウェアでは行わない。FR-POS-05）。無効時は 0x8000 |
 | 0x1E | INPUT_STATUS | u8 | R | J10 入力の状態（3.12 節）。bit0 HOME1 作動、bit1 HOME2 作動（J10_MODE=2 のとき。論理は FLAGS bit4 を反映）、bit2 原点復帰中、bit3 原点確定済み、bit4 原点復帰に失敗、bit5 リミットで停止した（次の移動指令で 0） |
 | 0x20 | RUN_CURRENT | u16 | RW | 運転電流 [mA]、250〜3000、工場出荷値 1000 |
 | 0x22 | HOLD_CURRENT | u16 | RW | 保持電流 [mA]、250〜3000、工場出荷値 500 |
@@ -431,10 +433,10 @@ CDC はバイトストリームのため、次のフレームで区切る。
 | FR-POS-01 | AS5600 を J9（I2C1：PB6 SCL / PB7 SDA、R40・R43 4.7kΩ プルアップ）に接続する。7bit アドレスは 0x36 固定。I2C の速度は 400 kHz 以下 |
 | FR-POS-02 | 10 ms 周期で STATUS（0x0B）と RAW ANGLE（0x0C・0x0D、12bit）を読む。STATUS の MD（bit5）が 0 のとき（磁石なし）は無効とする。MH（bit3）・ML（bit4）は SENSOR_STATUS に写すだけで、無効にはしない |
 | FR-POS-03 | I2C の通信が TIM1（パルス生成）・EXTI（LO1/LO2）・CAN の処理を妨げないこと。割り込み優先度はこれらより低くし、メインループを止める時間は 1 トランザクションあたり 1 ms 以内とし、超えたら失敗として扱う（NFR-02、NFR-03、FR-COM-11 を損なわない） |
-| FR-POS-04 | センサが未接続または読み出しに失敗した場合、FAULT にせず動作を続ける。3 回連続で失敗したら無効とし、SENSOR_RAW・SHAFT_ANGLE を 0xFFFF、SENSOR_STATUS の bit3 を 1 にする。無効の間は 1 秒ごとに再接続を試み、成功したら有効に戻す。I2C バスが固着した場合は復帰させる（SCL を最大 9 クロック出す） |
-| FR-POS-05 | 出力軸角度：`a = (RAW − SENSOR_OFFSET) mod 4096`、`SHAFT_ANGLE = a × 36000 / 4096`（四捨五入、0〜35999）。角度の増える方向は AS5600 の DIR ピンのレベルで決まる（PA7_MODE=1 なら FLAGS bit2、それ以外は基板上の DIR の固定。H-12）。ファームウェアでは反転しない |
-| FR-POS-06 | COMMAND 10（SYNC_POSITION、初期位置を設定する初期化コマンド）：現在位置（POSITION）を `a × GEAR_RATIO × STEPS_PER_REV × MICROSTEP / 4096`（四捨五入）に設定し、SENSOR_STATUS の bit4 を 1 にする。計算は 64bit で行う。結果は 0〜N−1（N = GEAR_RATIO × STEPS_PER_REV × MICROSTEP、出力軸 1 回転分のステップ数）とし、四捨五入で N になった場合は 0 にする。N が符号付き 32bit の最大値（2147483647）を超える設定では実行せず CMD_RESULT=2（起動時の自動実行（FR-POS-09）も行わない）。MOVING 中は拒否（CMD_RESULT=1）、センサ無効のときは実行せず CMD_RESULT=3。SET_POSITION と同様に、停止中のみ受け付ける |
-| FR-POS-07 | 出力軸の可動範囲は 1 回転未満とする（U-10、確定）。SYNC_POSITION の後、POSITION は出力軸 1 回転分のステップ数 `GEAR_RATIO × STEPS_PER_REV × MICROSTEP` の範囲内（0〜N−1）の軸の絶対位置になる。可動範囲が角度 0 をまたぐ場合は、SENSOR_OFFSET で角度 0 を可動範囲の外へずらす。POSITION が増える方向と SHAFT_ANGLE が増える方向が一致しないときは、FLAGS bit2 で合わせる（変更後は SYNC_POSITION をやり直す） |
+| FR-POS-04 | センサが未接続または読み出しに失敗した場合、FAULT にせず動作を続ける。3 回連続で失敗したら無効とし、SENSOR_RAW を 0xFFFF、SHAFT_ANGLE を 0x8000、SENSOR_STATUS の bit3 を 1 にする。無効の間は 1 秒ごとに再接続を試み、成功したら有効に戻す。I2C バスが固着した場合は復帰させる（SCL を最大 9 クロック出す） |
+| FR-POS-05 | 出力軸角度：軸カウント `a = ((RAW − SENSOR_OFFSET + 2048) & 0x0FFF) − 2048`（符号付き、−2048〜+2047。RAW = SENSOR_OFFSET で 0）、`SHAFT_ANGLE = a × 36000 / 4096`（四捨五入、符号付き 16bit、−18000〜+17999、単位 0.01°）。折り返しは原点の反対側（±180°）。無効時は 0x8000（0xFFFF は −0.01° の有効値）。角度の増える方向は AS5600 の DIR ピンのレベルで決まる（PA7_MODE=1 なら FLAGS bit2、それ以外は基板上の DIR の固定。H-12）。ファームウェアでは反転しない |
+| FR-POS-06 | COMMAND 10（SYNC_POSITION、初期位置を設定する初期化コマンド）：現在位置（POSITION）を `a × GEAR_RATIO × STEPS_PER_REV × MICROSTEP / 4096`（四捨五入、a は符号付き）に設定し、SENSOR_STATUS の bit4 を 1 にする。計算は 64bit で行う。結果は符号付きで、概ね −N/2〜N/2−1（N = GEAR_RATIO × STEPS_PER_REV × MICROSTEP、出力軸 1 回転分のステップ数）。N が符号付き 32bit の最大値（2147483647）を超える設定では実行せず CMD_RESULT=2（起動時の自動実行（FR-POS-09）も行わない）。MOVING 中は拒否（CMD_RESULT=1）、センサ無効のときは実行せず CMD_RESULT=3。SET_POSITION と同様に、停止中のみ受け付ける |
+| FR-POS-07 | 出力軸の可動範囲は 1 回転未満とする（U-10、確定）。SYNC_POSITION の後、POSITION は出力軸 1 回転分のステップ数 `GEAR_RATIO × STEPS_PER_REV × MICROSTEP` の範囲内（概ね −N/2〜N/2−1）の、原点（SENSOR_OFFSET の位置）からの符号付きの軸の絶対位置になる。0 跨ぎ対策のための SENSOR_OFFSET のずらしは不要で、折り返しは原点の反対側（±180°）になる。POSITION が増える方向と SHAFT_ANGLE が増える方向が一致しないときは、FLAGS bit2 で合わせる（変更後は SYNC_POSITION をやり直す） |
 | FR-POS-08 | GEAR_RATIO（1〜1000）・SENSOR_OFFSET（0〜4095）・PA7_MODE（0〜2）・FLAGS bit2 は不揮発保存の対象とする（FR-NV-01）。保存レコードは 64 バイトに収める（収まらない場合は版を上げ、版の古い保存レコードは新項目を既定値で補う）。工場出荷値は 3.8 節のレジスタ表の既定値 |
 | FR-POS-09 | 起動後、最初にセンサが有効になった時点で、モータが一度も動いておらず（パルス未出力）、POSITION も SET_POSITION で再定義されていなければ、自動的に SYNC_POSITION と同じ処理を行う（U-12、確定）。モータが動いた後にセンサが有効になった場合は自動では行わず、COMMAND 10 を待つ。センサが無効のままなら POSITION は 0 のまま、SENSOR_STATUS の bit4 は 0 |
 | FR-POS-10 | USB の名前表（FR-USB-37）に、センサの RAW 値、状態、出力軸角度、I2C の成功・失敗回数、PA7_MODE、Z 入力レベルを登録する |
@@ -606,8 +608,8 @@ STM32L433 のシステムメモリにある ROM ブートローダの USB DFU �
 20. USB 名前表：SYM_COUNT・SYM_INFO で全登録を列挙でき、SYM_FIND・SYM_UPLOAD で名前指定の値が読めること。未登録名に ERR 0x36 を返すこと。
 21. USB の CAN 代行：試験 9 の CAN 要求をすべて CAN_REQUEST で行い、CAN と同じ応答が得られること。その間 CAN バスに応答フレームが出ないこと（CAN アナライザで確認）。FAULT 遷移時に USB へイベントが届くこと。
 22. USB の影響：モータ 100k step/s 運転中に UPLOAD（240 B）を連続実行しても、CLK 波形が乱れず、LO 検出から EN=Low が 10 µs 以内であること。COM ポートを開かずに USB を接続したままでも動作が止まらないこと。
-23. 位置センサの読み出し：AS5600 を接続し、軸を回して SENSOR_RAW・SHAFT_ANGLE が 0〜4095・0〜35999 の範囲で連続して変わること。PA7_MODE=1 で FLAGS bit2 を書くと PA7 のレベルが変わり、角度の増える方向が反転すること。SENSOR_OFFSET を書くと角度 0 の位置が動くこと。
-24. 位置センサの異常：未接続で起動して SENSOR_STATUS bit3=1、SENSOR_RAW・SHAFT_ANGLE=0xFFFF になること。そのままモータを運転でき、FAULT にならないこと。後からセンサを接続すると 1 秒以内に有効に戻ること。磁石を外すと有効が 0 になること。
+23. 位置センサの読み出し：AS5600 を接続し、軸を回して SENSOR_RAW・SHAFT_ANGLE が 0〜4095・−18000〜+17999 の範囲で、原点（SENSOR_OFFSET）をまたいでも連続して変わること。PA7_MODE=1 で FLAGS bit2 を書くと PA7 のレベルが変わり、角度の増える方向が反転すること。SENSOR_OFFSET を書くと角度 0 の位置が動くこと。
+24. 位置センサの異常：未接続で起動して SENSOR_STATUS bit3=1、SENSOR_RAW=0xFFFF・SHAFT_ANGLE=0x8000 になること。そのままモータを運転でき、FAULT にならないこと。後からセンサを接続すると 1 秒以内に有効に戻ること。磁石を外すと有効が 0 になること。
 25. SYNC_POSITION：出力軸を既知の角度に置いて COMMAND 10 を送り、POSITION が `角度 × ギヤ比 × STEPS_PER_REV × MICROSTEP / 360°` になること（ギヤ比 20・40 の両方、分割 1 と 32）。MOVING 中は CMD_RESULT=1、センサ無効では CMD_RESULT=3 になること。モータを動かさずに起動したとき、センサが有効になった時点で自動的に POSITION が設定され、SENSOR_STATUS bit4=1 になること。モータを動かした後にセンサを接続しても自動では設定されないこと。
 26. 位置センサの影響：モータ 100k step/s 運転中に I2C の読み出しが続いても CLK 波形が乱れず、LO 検出から EN=Low が 10 µs 以内であること。I2C の SDA を GND に短絡しても、メインループが 1 ms 以上止まらず、IWDG がリセットしないこと。
 27. 位置センサの保存：GEAR_RATIO・SENSOR_OFFSET・FLAGS bit2 を書いて SAVE_SETTINGS し、電源再投入後も保持されること。範囲外（GEAR_RATIO=0、SENSOR_OFFSET=4096）は CMD_RESULT=2 で拒否されること。

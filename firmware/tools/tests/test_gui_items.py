@@ -126,11 +126,17 @@ class DecodeTest(unittest.TestCase):
         self.assertAlmostEqual(im.decode(self.by_key["reg.MCU_TEMP"], b"\x00\x80"), -3276.8)
 
     def test_invalid_ffff(self) -> None:
-        for k in ("reg.AD_IN_MV", "reg.SENSOR_RAW", "reg.SHAFT_ANGLE", "sym.mon.ad_in_mv", "sym.shaft_angle"):
+        for k in ("reg.AD_IN_MV", "reg.SENSOR_RAW", "sym.mon.ad_in_mv"):
             it = self.by_key[k]
             self.assertIsNone(im.decode(it, b"\xff\xff\x00\x00"), k)
+        # SHAFT_ANGLE は符号付きで、無効値は 0x8000（0xFFFF は -0.01 度の有効値）
+        for k in ("reg.SHAFT_ANGLE", "sym.shaft_angle"):
+            it = self.by_key[k]
+            self.assertIsNone(im.decode(it, b"\x00\x80\x00\x00"), k)
+            self.assertAlmostEqual(im.decode(it, b"\xff\xff\x00\x00"), -0.01, msg=k)
+            self.assertAlmostEqual(im.decode(it, struct.pack("<h", -18000)), -180.0, msg=k)
         self.assertEqual(im.decode(self.by_key["reg.AD_IN_MV"], struct.pack("<H", 1234)), 1234)
-        self.assertAlmostEqual(im.decode(self.by_key["reg.SHAFT_ANGLE"], struct.pack("<H", 9000)), 90.0)
+        self.assertAlmostEqual(im.decode(self.by_key["reg.SHAFT_ANGLE"], struct.pack("<h", 9000)), 90.0)
         self.assertEqual(im.format_value(self.by_key["reg.SHAFT_ANGLE"], 90.0), "90.00 °")
 
     def test_signed_and_unsigned(self) -> None:

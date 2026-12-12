@@ -265,18 +265,21 @@ class AngleTest(unittest.TestCase):
     def test_normalize(self) -> None:
         self.assertEqual(self.angle(0), 0.0)
         self.assertEqual(self.angle(800), 90.0)
-        self.assertEqual(self.angle(1600), 180.0)
-        self.assertEqual(self.angle(3199), 3199 / 3200 * 360.0)
+        self.assertEqual(self.angle(1599), 1599 / 3200 * 360.0)
+        self.assertEqual(self.angle(1600), -180.0)         # 折り返しは原点の反対側（-180 以上 180 未満）
+        self.assertEqual(self.angle(2400), -90.0)
+        self.assertAlmostEqual(self.angle(3199), -360.0 / 3200)
         self.assertEqual(self.angle(3200), 0.0)            # ちょうど 1 回転で 0
         self.assertEqual(self.angle(3200 * 5 + 800), 90.0)  # 累積値
 
     def test_negative(self) -> None:
-        self.assertEqual(self.angle(-800), 270.0)
+        self.assertEqual(self.angle(-800), -90.0)
+        self.assertEqual(self.angle(-1600), -180.0)
         self.assertEqual(self.angle(-3200), 0.0)
-        self.assertEqual(self.angle(-1), 3199 / 3200 * 360.0)
+        self.assertAlmostEqual(self.angle(-1), -360.0 / 3200)
 
     def test_gear_ratio(self) -> None:
-        self.assertEqual(sm.motor_angle_deg(3200, 2, 200, 16), 180.0)
+        self.assertEqual(sm.motor_angle_deg(3200, 2, 200, 16), -180.0)
 
     def test_unknown(self) -> None:
         self.assertIsNone(sm.motor_angle_deg(None, 1, 200, 16))

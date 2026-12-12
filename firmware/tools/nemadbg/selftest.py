@@ -162,11 +162,15 @@ class Dut:
         return self.reg_write(R_COMMAND, bytes([code]))
 
 
+SHAFT_INVALID = -32768   # shaft_angle（int16）の無効値 0x8000
+
+
 def fold_total_deg(angles: List[int]) -> float:
-    """shaft_angle（0.01 deg、0xFFFF は無効）の列から、折り返しを補正した回転量 [deg]（符号付き）を求める。"""
+    """shaft_angle（符号付き 0.01 deg、-18000..+17999。-32768 = 0x8000 は無効）の列から、
+    折り返し（原点の反対側 ±180 deg）を補正した回転量 [deg]（符号付き）を求める。"""
     total, prev = 0, None
     for a in angles:
-        if a == 0xFFFF:
+        if a == SHAFT_INVALID:
             continue
         if prev is not None:
             total += (a - prev + 18000) % 36000 - 18000
@@ -356,8 +360,8 @@ class SelfTest:
         self.add("B.agc", "AGC 端子レベル agc_out", INFO, d.get("agc_out"),
                  note="AS5600 の AGC レジスタ値は名前表に無い。agc_out は AGC0/AGC1 端子の出力")
         ang = d.get("shaft_angle")
-        self.add("B.angle", "軸角度 shaft_angle", INFO, "無効" if ang == 0xFFFF else ang / 100.0,
-                 "" if ang == 0xFFFF else "deg")
+        self.add("B.angle", "軸角度 shaft_angle", INFO, "無効" if ang == SHAFT_INVALID else ang / 100.0,
+                 "" if ang == SHAFT_INVALID else "deg")
 
     # ---- C モーター / D オシロ ----
 
@@ -542,8 +546,8 @@ class SelfTest:
             self.sleep(0.1)
             angles.append(d.get("shaft_angle"))
             pos = d.get("position")
-        valid = [a for a in angles if a != 0xFFFF]
-        ang = fold_total_deg(angles) if len(valid) >= 2 and angles[0] != 0xFFFF and angles[-1] != 0xFFFF else None
+        valid = [a for a in angles if a != SHAFT_INVALID]
+        ang = fold_total_deg(angles) if len(valid) >= 2 and angles[0] != SHAFT_INVALID and angles[-1] != SHAFT_INVALID else None
         return MoveResult(start, pos, ang, done, elapsed, res, fault)
 
     def _judge_move(self, key: str, label: str, m: MoveResult, delta: int, expect_pos: int,

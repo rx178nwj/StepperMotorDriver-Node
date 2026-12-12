@@ -755,19 +755,36 @@ class SensorTest(SimCase):
         self.advance(0.05)
         self.assertEqual(self.u(R_SENSOR_STATUS), 0x11)      # 有効 | SYNCED（起動時の自動同期）
         self.assertEqual(self.u(R_SENSOR_RAW, 2), 0)
-        self.assertEqual(self.u(R_SHAFT_ANGLE, 2), 0)
+        self.assertEqual(self.u(R_SHAFT_ANGLE, 2, True), 0)
         # 出力軸が 1/4 回転（N = 20 * 200 * 16 = 64000 step）
         self.sim.set_shaft_offset(16000)
         self.advance(0.02)
         self.assertEqual(self.u(R_SENSOR_RAW, 2), 1024)
-        self.assertEqual(self.u(R_SHAFT_ANGLE, 2), 9000)
+        self.assertEqual(self.u(R_SHAFT_ANGLE, 2, True), 9000)
         self.assertEqual(self.cmd(C_SYNC), OK)
         self.assertEqual(self.u(R_POSITION, 4, True), 16000)
         # SENSOR_OFFSET は原点の RAW ANGLE: RAW はその分ずれ、軸角度は変わらない
         self.assertEqual(self.wr(0x56, struct.pack("<H", 1024)), OK)
         self.advance(0.02)
         self.assertEqual(self.u(R_SENSOR_RAW, 2), 2048)
-        self.assertEqual(self.u(R_SHAFT_ANGLE, 2), 9000)
+        self.assertEqual(self.u(R_SHAFT_ANGLE, 2, True), 9000)
+
+    def test_sensor_negative_side(self) -> None:
+        self.boot(enable=False)
+        self.advance(0.05)
+        # 原点から負方向へ 1/4 回転: 軸角度は -90 度（符号付き）、SYNC で POSITION も負になる
+        self.sim.set_shaft_offset(-16000)
+        self.advance(0.02)
+        self.assertEqual(self.u(R_SENSOR_RAW, 2), 3072)
+        self.assertEqual(self.u(R_SHAFT_ANGLE, 2, True), -9000)
+        self.assertEqual(self.cmd(C_SYNC), OK)
+        self.assertEqual(self.u(R_POSITION, 4, True), -16000)
+        # 折り返しは原点の反対側: -180 度（-18000）が下限、その手前は +179.x 度ではなく -179.x 度
+        self.sim.set_shaft_offset(48000)   # 機械位置 = -16000 + 48000 = 32000（半回転）
+        self.advance(0.02)
+        self.assertEqual(self.u(R_SHAFT_ANGLE, 2, True), -18000)
+        self.assertEqual(self.cmd(C_SYNC), OK)
+        self.assertEqual(self.u(R_POSITION, 4, True), -32000)
 
     def test_sensor_absent(self) -> None:
         self.make()
@@ -776,7 +793,7 @@ class SensorTest(SimCase):
         self.advance(0.05)
         self.assertEqual(self.u(R_SENSOR_STATUS), 0x08)
         self.assertEqual(self.u(R_SENSOR_RAW, 2), 0xFFFF)
-        self.assertEqual(self.u(R_SHAFT_ANGLE, 2), 0xFFFF)
+        self.assertEqual(self.u(R_SHAFT_ANGLE, 2), 0x8000)          # 無効値（符号付き -32768）
         self.assertEqual(self.cmd(C_SYNC), FAILED)
 
     def test_sync_rejected_while_moving(self) -> None:

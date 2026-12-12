@@ -51,7 +51,7 @@ REGISTERS: List[Reg] = [
     Reg(0x19, "SENSOR_STATUS", 1, False, "R", bits=(
         (0, "VALID"), (1, "MH"), (2, "ML"), (3, "NO_RESPONSE"), (4, "SYNCED"), (5, "Z_LEVEL"))),
     Reg(0x1A, "SENSOR_RAW", 2, False, "R"),
-    Reg(0x1C, "SHAFT_ANGLE", 2, False, "R"),
+    Reg(0x1C, "SHAFT_ANGLE", 2, True, "R"),
     Reg(0x1E, "INPUT_STATUS", 1, False, "R", bits=(
         (0, "HOME1"), (1, "HOME2"), (2, "HOMING"), (3, "HOMED"), (4, "HOME_FAILED"), (5, "LIMIT_STOP"))),
     Reg(0x20, "RUN_CURRENT", 2, False, "RW"),
@@ -79,7 +79,8 @@ REGISTERS: List[Reg] = [
     Reg(0x5C, "ENC_COUNT", 4, True, "R"),
 ]
 
-INVALID_FFFF = ('AD_IN_MV', 'SENSOR_RAW', 'SHAFT_ANGLE')   # 無効時 0xFFFF
+INVALID_FFFF = ('AD_IN_MV', 'SENSOR_RAW')   # 無効時 0xFFFF
+INVALID_8000 = ('SHAFT_ANGLE',)   # 符号付き。無効時 0x8000（-32768）
 
 REG_END = 0x60   # レジスタ空間の終端（含まない）。regs は 0x5F まで読む
 
@@ -97,5 +98,7 @@ def format_value(reg: Reg, raw: bytes) -> str:
         names = [n for b, n in reg.bits if v & (1 << b)]
         return f"0x{v:02X} [" + (", ".join(names) if names else "-") + "]"
     if reg.name in INVALID_FFFF and v == 0xFFFF:
+        return f"{v} (無効)"
+    if reg.name in INVALID_8000 and v == -0x8000:
         return f"{v} (無効)"
     return str(v)

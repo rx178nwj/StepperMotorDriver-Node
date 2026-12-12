@@ -25,30 +25,27 @@ static uint8_t pa7_applied = PA7_MODE_AD_IN;   /* リセット直後はアナロ
 
 /* ---------------------------------------------------------------- 純粋な計算 */
 
-uint16_t position_axis_count(uint16_t raw, uint16_t offset)
+int16_t position_axis_count(uint16_t raw, uint16_t offset)
 {
-    return (uint16_t)((raw + 4096u - offset) & 0x0FFFu);
+    return (int16_t)((int32_t)((((uint32_t)raw - offset + 2048u) & 0x0FFFu)) - 2048);
 }
 
-uint16_t position_shaft_angle(uint16_t raw, uint16_t offset)
+int16_t position_shaft_angle(uint16_t raw, uint16_t offset)
 {
     if (raw > 4095u) {
-        return 0xFFFFu;
+        return (int16_t)0x8000;
     }
-    uint32_t a = position_axis_count(raw, offset);
-    return (uint16_t)((a * 36000u + 2048u) >> 12);
+    int32_t a = position_axis_count(raw, offset);
+    return (int16_t)((a * 36000 + 2048) >> 12);   /* 負の側は算術シフトで下向きに丸める */
 }
 
-bool position_sync_steps(uint16_t a, uint16_t gear_ratio, uint16_t steps_per_rev, uint8_t microstep, int32_t *out)
+bool position_sync_steps(int16_t a, uint16_t gear_ratio, uint16_t steps_per_rev, uint8_t microstep, int32_t *out)
 {
     uint64_t total = (uint64_t)gear_ratio * steps_per_rev * microstep;   /* N: 出力軸 1 回転分のステップ数 */
     if (total > (uint64_t)INT32_MAX) {
         return false;
     }
-    uint64_t n = ((uint64_t)a * total + 2048u) >> 12;
-    if (n >= total) {
-        n = 0;   /* 四捨五入で 1 回転分になったら 0（結果は 0〜N−1） */
-    }
+    int64_t n = ((int64_t)a * (int64_t)total + 2048) >> 12;   /* 負の側は算術シフトで下向きに丸める */
     *out = (int32_t)n;
     return true;
 }

@@ -175,7 +175,7 @@ def fail_streak_text(streak: Optional[int]) -> Tuple[str, str]:
 
 def motor_angle_deg(position: Optional[int], gear_ratio: Optional[int], steps_per_rev: Optional[int],
                     microstep: Optional[int]) -> Optional[float]:
-    """POSITION [step]（符号付き・累積）から出力軸の角度 [°]（0 以上 360 未満）を求める。
+    """POSITION [step]（符号付き・累積）から出力軸の角度 [°]（-180 以上 180 未満。センサの SHAFT_ANGLE と同じく原点の反対側で折り返す）を求める。
 
     1 回転のステップ数は GEAR_RATIO × STEPS_PER_REV × MICROSTEP（position.c の position_sync_steps と同じ）。
     どれかが不明または 0 以下なら None。
@@ -185,7 +185,7 @@ def motor_angle_deg(position: Optional[int], gear_ratio: Optional[int], steps_pe
     total = int(gear_ratio) * int(steps_per_rev) * int(microstep)
     if total <= 0:
         return None
-    return (int(position) % total) / total * 360.0
+    return ((int(position) * 2 + total) % (2 * total) - total) / total * 180.0
 
 
 def angle_diff_deg(a: Optional[float], b: Optional[float]) -> Optional[float]:

@@ -254,7 +254,7 @@ CONNECT 応答の各値: DEVICE_ID=0xA3（本機の識別）、FW バージョ�
 | 電流 | mA |
 | 電圧 | mV（VM_MV は 0xFFFF で飽和） |
 | 温度 | 0.1 °C（i16）。基板温度の 0x8000 は無効 |
-| 角度 | 0.01°（0〜35999）。0xFFFF は無効 |
+| 角度 | 0.01°（符号付き、−18000〜+17999）。SHAFT_ANGLE は 0x8000 が無効 |
 
 ---
 
@@ -353,7 +353,7 @@ R=読み出し、W=書き込み専用、RW=両方。「保存」は設定の不�
 | 0x18 | CONFIG_STATUS | u8 | bit0 LOADED、bit1 UNSAVED（RAM に未保存の変更あり）、bit2 SAVE_FAILED、bit3 CORRECTED（読み込み時に値を補正した） |
 | 0x19 | SENSOR_STATUS | u8 | bit0 有効、bit1 MH、bit2 ML、bit3 応答なし、bit4 SYNCED、bit5 Z レベル |
 | 0x1A | SENSOR_RAW | u16 | 0〜4095、無効は 0xFFFF |
-| 0x1C | SHAFT_ANGLE | u16 | 0.01°、無効は 0xFFFF |
+| 0x1C | SHAFT_ANGLE | i16 | 0.01°（−18000〜+17999）、無効は 0x8000 |
 | 0x1E | INPUT_STATUS | u8 | bit0 HOME1 作動、bit1 HOME2 作動、bit2 原点復帰中、bit3 原点確定、bit4 原点失敗、bit5 リミット停止 |
 | 0x5C | ENC_COUNT | i32 | J10_MODE=1（エンコーダ）のときのカウント。他は 0 |
 

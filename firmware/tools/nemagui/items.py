@@ -102,7 +102,7 @@ _OVERVIEW_REGS: List[Tuple[str, str, str, Dict[str, Any]]] = [
     ("CONFIG_STATUS", "設定状態", "", {}),
     ("SENSOR_STATUS", "センサ状態", "", {}),
     ("SENSOR_RAW", "センサ生値", "", {"invalid": 0xFFFF}),
-    ("SHAFT_ANGLE", "軸角度", "°", {"scale": 0.01, "invalid": 0xFFFF}),
+    ("SHAFT_ANGLE", "軸角度", "°", {"scale": 0.01, "invalid": -32768}),
     ("INPUT_STATUS", "入力状態", "", {}),
     ("ENC_COUNT", "エンコーダ", "count", {}),
 ]
@@ -189,7 +189,7 @@ _SYM_DEFS: List[_T] = [
     ("sensor", "sensor.i2c_fail", "u32", "I2C 失敗回数", "", {"counter": True}),
     ("sensor", "pa7_applied", "u8", "PA7 の適用機能", "", {"enum": regs.PA7_MODE_NAMES}),
     ("sensor", "sensor_status", "u8", "センサ状態", "", {"bits": _SENSOR_STATUS_BITS}),
-    ("sensor", "shaft_angle", "u16", "軸角度", "°", {"scale": 0.01, "invalid": 0xFFFF}),
+    ("sensor", "shaft_angle", "i16", "軸角度", "°", {"scale": 0.01, "invalid": -32768}),
     # J10・原点復帰
     ("j10", "input_status", "u8", "入力状態", "", {"bits": _INPUT_STATUS_BITS}),
     ("j10", "enc_count", "i32", "エンコーダ", "count", {}),

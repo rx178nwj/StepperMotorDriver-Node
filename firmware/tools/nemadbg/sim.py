@@ -217,7 +217,7 @@ _GROUPS: List[Tuple[str, bool, Optional[str], List[Tuple[str, int]]]] = [
     ("sensor", False, None, [
         ("sensor.raw", T_U16), ("sensor.as_status", T_U8), ("sensor.fail_streak", T_U8), ("_sensor.magnet", T_U8),
         ("sensor.z_level", T_U8), ("_sensor.next_try_ms", T_U32), ("sensor.i2c_ok", T_U32), ("sensor.i2c_fail", T_U32),
-        ("pa7_applied", T_U8), ("sensor_status", T_U8), ("shaft_angle", T_U16)]),
+        ("pa7_applied", T_U8), ("sensor_status", T_U8), ("shaft_angle", T_I16)]),
     ("stepper", False, None, [
         ("position", T_I32), ("cur_speed", T_F32), ("target_pos", T_I32), ("target_vel", T_F32), ("mode", T_U8),
         ("running", T_U8), ("touched", T_U8), ("dir", T_I8), ("plan_speed", T_F32), ("commit_pos", T_I32),
@@ -633,10 +633,8 @@ class _Board:
         total = c.gear_ratio * c.steps_per_rev * c.microstep
         if total > 0x7FFFFFFF:
             return RESULT_INVALID
-        a = (self._position_raw() + 4096 - c.sensor_offset) & 0x0FFF
-        n = (a * total + 2048) >> 12
-        if n >= total:
-            n = 0
+        a = ((self._position_raw() - c.sensor_offset + 2048) & 0x0FFF) - 2048   # 符号付き（-2048..+2047）
+        n = (a * total + 2048) >> 12   # 負の側は下向きに丸める（C の算術シフトと同じ）
         if not self._stepper_set_position(n):
             return RESULT_REJECTED
         self.sensor_synced = True
@@ -980,8 +978,8 @@ class _Board:
     def _shaft_angle(self) -> int:
         raw = self._position_raw()
         if raw > 4095:
-            return 0xFFFF
-        a = (raw + 4096 - self.cfg.sensor_offset) & 0x0FFF
+            return -32768   # 無効（0x8000）
+        a = ((raw - self.cfg.sensor_offset + 2048) & 0x0FFF) - 2048   # 符号付き（-2048..+2047）
         return (a * 36000 + 2048) >> 12
 
     def _sensor_status_bits(self) -> int:
@@ -1109,7 +1107,7 @@ class _Board:
         m[0x18] = self.cfg_status
         m[0x19] = self._sensor_status_bits()
         struct.pack_into("<H", m, 0x1A, self._position_raw())
-        struct.pack_into("<H", m, 0x1C, self._shaft_angle())
+        struct.pack_into("<h", m, 0x1C, self._shaft_angle())
         m[0x1E] = self._input_status_bits()
         struct.pack_into("<H", m, 0x20, c.run_current_ma)
         struct.pack_into("<H", m, 0x22, c.hold_current_ma)

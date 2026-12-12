@@ -31,13 +31,13 @@ void position_pa7_set(uint8_t mode, bool dir_level);
 
 /* ---- 純粋な計算（ホストでも検証できる） ---- */
 
-/* a = (RAW − offset) mod 4096 */
-uint16_t position_axis_count(uint16_t raw, uint16_t offset);
-/* SHAFT_ANGLE [0.01°] = a × 36000 / 4096（四捨五入）。raw が 0〜4095 でなければ 0xFFFF */
-uint16_t position_shaft_angle(uint16_t raw, uint16_t offset);
+/* a = ((RAW − offset + 2048) & 0x0FFF) − 2048（符号付き、−2048〜+2047。原点が 0、折り返しは原点の反対側） */
+int16_t position_axis_count(uint16_t raw, uint16_t offset);
+/* SHAFT_ANGLE [0.01°] = a × 36000 / 4096（四捨五入、−18000〜+17999）。raw が 0〜4095 でなければ 0x8000 */
+int16_t position_shaft_angle(uint16_t raw, uint16_t offset);
 /* SYNC_POSITION: a × gear_ratio × steps_per_rev × microstep / 4096（四捨五入、64bit で計算）を *out に返す。
- * 結果は 0〜N−1（N = gear_ratio × steps_per_rev × microstep）で、四捨五入で N になったら 0。
+ * a は符号付きで、結果も符号付き（概ね −N/2〜N/2−1、N = gear_ratio × steps_per_rev × microstep）。
  * N が INT32_MAX を超えるときは false を返し *out は変えない（FR-POS-06・07） */
-bool position_sync_steps(uint16_t a, uint16_t gear_ratio, uint16_t steps_per_rev, uint8_t microstep, int32_t *out);
+bool position_sync_steps(int16_t a, uint16_t gear_ratio, uint16_t steps_per_rev, uint8_t microstep, int32_t *out);
 
 #endif /* POSITION_H */

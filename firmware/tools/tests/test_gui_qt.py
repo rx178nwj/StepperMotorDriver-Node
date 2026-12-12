@@ -417,8 +417,8 @@ class WindowTest(unittest.TestCase):
         self.assertIsNone(dial.sensor_angle)
         self.connect_up()
         self.wait_for(lambda: dial.motor_angle is not None and dial.sensor_angle is not None)
-        self.assertTrue(0.0 <= dial.motor_angle < 360.0)
-        self.assertTrue(0.0 <= dial.sensor_angle < 360.0)
+        self.assertTrue(-180.0 <= dial.motor_angle < 180.0)
+        self.assertTrue(-180.0 <= dial.sensor_angle < 180.0)
         self.assertIn("reg.GEAR_RATIO", self.win.worker._polls["overview"][0])
         img = dial.grab().toImage()                                       # 描画のスモーク
         self.assertFalse(img.isNull())

@@ -95,7 +95,7 @@ TYPE：1 u8、2 i8、3 u16、4 i16、5 u32、6 i32、7 f32、0x10 バイト列�
 | `sensor.i2c_fail` | u32 | I2C トランザクションの失敗回数（タイムアウト・NACK・バスエラー・バス固着） |
 | `pa7_applied` | u8 | PA7 に実際に設定している機能（0 AD_IN、1 DIR、2 Z） |
 | `sensor_status` | u8 | SENSOR_STATUS レジスタ（10 ms 周期のスナップショット。実体は `sensor_status_snapshot`） |
-| `shaft_angle` | u16 | SHAFT_ANGLE レジスタ [0.01°]（10 ms 周期のスナップショット。無効時 0xFFFF。実体は `shaft_angle_snapshot`） |
+| `shaft_angle` | i16 | SHAFT_ANGLE レジスタ [0.01°]（符号付き。10 ms 周期のスナップショット。無効時 0x8000。実体は `shaft_angle_snapshot`） |
 
 ## J10・原点復帰・AGC（`App/Src/app.c`、`App/Src/j10.c`、要求仕様 3.12 節）
 

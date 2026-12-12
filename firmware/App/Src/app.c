@@ -39,7 +39,7 @@ static uint8_t status_snapshot;   /* STATUS レジスタの値（1 ms 周期で�
 static bool sensor_synced;             /* SENSOR_STATUS bit4: SYNC_POSITION 実行済み */
 static bool sensor_auto_done;          /* FR-POS-09: 起動後に最初にセンサが有効になったときの判断を済ませた */
 static uint8_t sensor_status_snapshot; /* SENSOR_STATUS レジスタの値（10 ms 周期。USB の名前表で公開） */
-static uint16_t shaft_angle_snapshot;  /* SHAFT_ANGLE レジスタの値（10 ms 周期。USB の名前表で公開） */
+static int16_t shaft_angle_snapshot;  /* SHAFT_ANGLE レジスタの値（10 ms 周期。USB の名前表で公開） */
 
 static monitor_values_t mon = { .vdda_mv = 3300u, .board_temp_dc = TEMP_INVALID, .ad_in_mv = 0xFFFFu };
 /* J10（3.12 節）。INPUT_STATUS レジスタ（0x1E）と ENC_COUNT（0x5C）は読み出しのたびに作る */
@@ -209,7 +209,7 @@ static uint8_t cmd_sync_position(void)
     if (!position_valid()) {
         return RESULT_FAILED;
     }
-    uint16_t a = position_axis_count(position_raw(), cfg.sensor_offset);
+    int16_t a = position_axis_count(position_raw(), cfg.sensor_offset);
     int32_t pos;
     if (!position_sync_steps(a, cfg.gear_ratio, cfg.steps_per_rev, cfg.microstep, &pos)) {
         return RESULT_INVALID;   /* 1 回転分のステップ数が 32bit に収まらない */
@@ -567,7 +567,7 @@ void app_reg_read(uint8_t reg, uint8_t len, uint8_t *out)
     m[0x18] = cfg_status;
     m[0x19] = sensor_status_bits();
     wr16(&m[0x1A], position_raw());
-    wr16(&m[0x1C], position_shaft_angle(position_raw(), cfg.sensor_offset));
+    wr16(&m[0x1C], (uint16_t)position_shaft_angle(position_raw(), cfg.sensor_offset));
     m[0x1E] = input_status_bits();
     /* 0x1F は予約（0） */
     wr16(&m[0x20], cfg.run_current_ma);
@@ -912,7 +912,7 @@ SYM_ENTRY(cfg.j10_mode, SYM_U8, 1);
 
 /* 位置センサ（実体は position.c の sensor.* と pa7_applied も参照） */
 SYM_ENTRY_AS("sensor_status", sensor_status_snapshot, SYM_U8, 1);   /* SENSOR_STATUS レジスタ（10 ms 周期） */
-SYM_ENTRY_AS("shaft_angle", shaft_angle_snapshot, SYM_U16, 1);      /* SHAFT_ANGLE レジスタ [0.01°]（10 ms 周期） */
+SYM_ENTRY_AS("shaft_angle", shaft_angle_snapshot, SYM_I16, 1);      /* SHAFT_ANGLE レジスタ [0.01°]（10 ms 周期） */
 
 /* J10（3.12 節）。HOME 入力のデバウンス状態は j10.c の hm1.* / hm2.* も参照 */
 SYM_ENTRY_AS("input_status", input_status_snapshot, SYM_U8, 1);   /* INPUT_STATUS レジスタ（1 ms 周期） */

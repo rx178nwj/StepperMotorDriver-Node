@@ -196,10 +196,13 @@ class RecordCommands:
 
 class UnitTest(unittest.TestCase):
     def test_fold_total(self) -> None:
-        self.assertAlmostEqual(st.fold_total_deg([35000, 100, 1000]), 20.0)       # 350 -> 1 -> 10 deg
-        self.assertAlmostEqual(st.fold_total_deg([100, 35000]), -11.0)
-        self.assertAlmostEqual(st.fold_total_deg([0, 9000, 18000, 27000, 0]), 360.0)
-        self.assertAlmostEqual(st.fold_total_deg([0xFFFF, 100, 0xFFFF, 300]), 2.0)
+        self.assertAlmostEqual(st.fold_total_deg([-1000, 100, 1000]), 20.0)       # -10 -> 1 -> 10 deg
+        self.assertAlmostEqual(st.fold_total_deg([100, -1000]), -11.0)
+        self.assertAlmostEqual(st.fold_total_deg([0, 9000, -18000, -9000, 0]), 360.0)
+        self.assertAlmostEqual(st.fold_total_deg([-32768, 100, -32768, 300]), 2.0)  # 0x8000 は無効
+        self.assertAlmostEqual(st.fold_total_deg([-1, 1]), 0.02)                    # 原点跨ぎ
+        self.assertAlmostEqual(st.fold_total_deg([17900, -17900]), 2.0)             # 反対側（±180）で折り返し
+        self.assertAlmostEqual(st.fold_total_deg([0xFFFF - 65536, 0]), 0.01)         # -0.01 deg は有効値
 
     def test_rising_edges(self) -> None:
         w = scopemod.Waveform((b"\x00" * 5 + b"\xa5" * 3) * 10, 0.0, 1e-6, 0.02)

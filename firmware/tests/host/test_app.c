@@ -195,19 +195,21 @@ void position_poll_10ms(uint32_t n) { (void)n; }
 static bool g_pos_valid;   /* position_valid の戻り値（自動 SYNC のテスト用） */
 bool position_valid(void) { return g_pos_valid; }
 /* position スタブの値（既定は無効時の値）。SYNC_POSITION の経路検査用に引数を記録する */
-static uint16_t g_raw = 0xFFFFu, g_shaft = 0xFFFFu;
+static uint16_t g_raw = 0xFFFFu;
+static int16_t g_shaft = (int16_t)0x8000;
 static uint8_t g_pstatus;
 static uint16_t g_axis_off;                         /* position_axis_count に渡された SENSOR_OFFSET */
 static bool g_sync_ok = true;                       /* position_sync_steps の戻り値（false = N が INT32_MAX 超） */
 static bool g_sync_calc;                            /* true なら要求仕様 FR-POS-06 の式で結果を計算する（false は 0） */
-static uint16_t g_sync_a, g_sync_gear, g_sync_spr;
+static int16_t g_sync_a;
+static uint16_t g_sync_gear, g_sync_spr;
 static uint8_t g_sync_ms;
 uint16_t position_raw(void) { return g_raw; }
 uint8_t position_status_bits(void) { return g_pstatus; }
 void position_pa7_set(uint8_t m, bool d) { (void)m; (void)d; }
-uint16_t position_axis_count(uint16_t r, uint16_t o) { g_axis_off = o; return r; }
-uint16_t position_shaft_angle(uint16_t r, uint16_t o) { (void)r; (void)o; return g_shaft; }
-bool position_sync_steps(uint16_t a, uint16_t g, uint16_t s, uint8_t m, int32_t *o)
+int16_t position_axis_count(uint16_t r, uint16_t o) { g_axis_off = o; return (int16_t)r; }
+int16_t position_shaft_angle(uint16_t r, uint16_t o) { (void)r; (void)o; return g_shaft; }
+bool position_sync_steps(int16_t a, uint16_t g, uint16_t s, uint8_t m, int32_t *o)
 {
     g_sync_a = a; g_sync_gear = g; g_sync_spr = s; g_sync_ms = m;
     if (!g_sync_ok) {
@@ -216,9 +218,8 @@ bool position_sync_steps(uint16_t a, uint16_t g, uint16_t s, uint8_t m, int32_t 
     *o = 0;
     if (g_sync_calc) {
         /* FR-POS-06: a × N / 4096 を四捨五入（N = GEAR_RATIO × STEPS_PER_REV × MICROSTEP） */
-        uint64_t n = (uint64_t)g * s * m;
-        uint64_t v = ((uint64_t)a * n * 2u + 4096u) / 8192u;
-        *o = (int32_t)(v >= n ? 0u : v);
+        int64_t n = (int64_t)g * s * m;
+        *o = (int32_t)(((int64_t)a * n + 2048) >> 12);   /* 符号付き。半分は +∞ 方向へ切り上げ */
     }
     return true;
 }
@@ -334,7 +335,8 @@ static void boot(void)
     g_pos = 0;
     g_vm_mv = 24000;
     g_board_temp = 250;
-    g_raw = g_shaft = 0xFFFFu;
+    g_raw = 0xFFFFu;
+    g_shaft = (int16_t)0x8000;
     g_pstatus = 0;
     g_sync_ok = true;
     g_sync_calc = false;
@@ -2404,6 +2406,20 @@ static void test_sync_position_success(void)
     CHECK((int32_t)rd32(0x08) == 64000);      /* 2048 × 128000 / 4096 */
     CHECK((rd8(0x19) & 0x10) != 0);
 
+    /* 負の a（原点から負方向）は負の POSITION になる。スタブの position_axis_count は raw を int16 として返す */
+    g_raw = (uint16_t)-1024;
+    CHECK(wr8(0x50, CMD_SYNC_POSITION) == RESULT_OK);
+    CHECK(g_sync_a == -1024);
+    CHECK((int32_t)rd32(0x08) == -32000);     /* −1024 × 128000 / 4096 */
+    g_raw = (uint16_t)-2048;
+    CHECK(wr8(0x50, CMD_SYNC_POSITION) == RESULT_OK);
+    CHECK(g_sync_a == -2048);
+    CHECK((int32_t)rd32(0x08) == -64000);
+    g_raw = 2047;
+    CHECK(wr8(0x50, CMD_SYNC_POSITION) == RESULT_OK);
+    CHECK(g_sync_a == 2047);
+    CHECK((int32_t)rd32(0x08) == 63969);      /* 63968.75 → 63969 */
+
     /* ENABLED で停止中でも受け付ける */
     to_enabled_clean();
     g_pos_valid = true;
@@ -2414,12 +2430,12 @@ static void test_sync_position_success(void)
     CHECK((int32_t)rd32(0x08) == 0);
 }
 
-/* SENSOR_STATUS（0x19）・SENSOR_RAW（0x1A）・SHAFT_ANGLE（0x1C）は position の値を反映。無効時は RAW・角度が 0xFFFF */
+/* SENSOR_STATUS（0x19）・SENSOR_RAW（0x1A）・SHAFT_ANGLE（0x1C）は position の値を反映。無効時は RAW が 0xFFFF、角度は 0x8000（符号付き） */
 static void test_sensor_registers(void)
 {
     setup_clean();
     CHECK(rd16(0x1A) == 0xFFFF);
-    CHECK(rd16(0x1C) == 0xFFFF);
+    CHECK(rd16(0x1C) == 0x8000);
     CHECK(rd8(0x19) == 0);
 
     g_pstatus = 0x01;                         /* 有効 */
@@ -2441,9 +2457,19 @@ static void test_sensor_registers(void)
 
     g_pstatus = 0;                            /* 無効に戻る */
     g_raw = 0xFFFF;
-    g_shaft = 0xFFFF;
+    g_shaft = (int16_t)0x8000;
     CHECK(rd16(0x1A) == 0xFFFF);
+    CHECK(rd16(0x1C) == 0x8000);
+
+    /* 負の角度は 2 の補数で読める（−0.01° は 0xFFFF、−180° は 0xB9B0。0xFFFF は無効値ではない） */
+    g_pstatus = 0x01;
+    g_raw = 100;
+    g_shaft = -1;
     CHECK(rd16(0x1C) == 0xFFFF);
+    g_shaft = -18000;
+    CHECK(rd16(0x1C) == 0xB9B0);
+    g_shaft = 17999;
+    CHECK(rd16(0x1C) == 17999);
 }
 
 /* FR-DRV-06: 停止後 HOLD_DELAY 経過で保持電流へ切り替え、動作開始時は運転電流へ戻してから最初のパルスを出す
