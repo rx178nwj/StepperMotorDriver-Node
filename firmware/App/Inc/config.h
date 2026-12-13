@@ -24,11 +24,19 @@
 
 /* ---- VM 計測（R37 180k / R38 10k → ×19） ---- */
 #define VM_DIVIDER_RATIO        19.0f
-#define VM_OK_MIN_MV            10500u
+/* VM の下限側（低電圧）のしきい値は設定値（VM_UV_FAST_MV・VM_UV_SLOW_MV・VM_UV_SLOW_MS、DEF_VM_UV_*）。
+ * 電源 OK の下限は VM_UV_SLOW_MV（復帰側のみ +VM_HYST_MV）。上限（過電圧）は固定 */
 #define VM_OK_MAX_MV            28000u
 #define VM_HYST_MV              500u
 #define VM_STABLE_MS            50u          /* 投入後この時間安定したら起動 */
-#define VM_FAULT_SAMPLES        2u           /* 励磁中の範囲外連続回数（10 ms 周期） */
+#define VM_FAULT_SAMPLES        2u           /* 電源 OK の喪失・励磁中の過電圧の連続回数（10 ms 周期） */
+/* 低電圧しきい値の設定範囲。上限は復帰側ヒステリシス込みで電源 OK になれる値（VM_OK_MAX_MV − 2×VM_HYST_MV） */
+#define VM_UV_MV_MIN            1000u
+#define VM_UV_MV_MAX            (VM_OK_MAX_MV - 2u * VM_HYST_MV)
+#define VM_UV_SLOW_MS_MIN       10u
+#define VM_UV_SLOW_MS_MAX       60000u
+#define VM_UV_FAST_MS_MIN       10u
+#define VM_UV_FAST_MS_MAX       60000u
 
 /* ---- 基板温度（+3V3 → R14 4.7k → TEMP → NTC → GND） ---- */
 #define NTC_PULLUP_OHM          4700.0f
@@ -82,6 +90,10 @@
 #define DEF_PA7_MODE            1u           /* 1 = DIR（AS5600 の DIR ピンを駆動） */
 #define DEF_J10_MODE            0u           /* 0 = 未使用（PA15/PA1 はアナログ入力） */
 #define DEF_HOME_SPEED          800u         /* 原点復帰の探索速度 [step/s] */
+#define DEF_VM_UV_FAST_MV       6000u        /* VM がこれ未満の状態が DEF_VM_UV_FAST_MS 続いたら FAULT（VM_UV） */
+#define DEF_VM_UV_SLOW_MV       8500u        /* VM がこれ未満の状態が DEF_VM_UV_SLOW_MS 続いたら FAULT（VM_UV） */
+#define DEF_VM_UV_SLOW_MS       1000u
+#define DEF_VM_UV_FAST_MS       100u
 
 /* ---- 出力軸の位置センサ AS5600（I2C1、要求仕様 3.10 節）---- */
 #define GEAR_RATIO_MAX          1000u

@@ -17,34 +17,37 @@
 #define REC_SIZE       64u
 #define REC_PER_PAGE   (FLASH_PAGE_SIZE / REC_SIZE)
 #define REC_MAGIC      0x4D53454Eu   /* "NESM" */
-#define REC_VERSION    3u
+#define REC_VERSION    4u
 /* 版 1: settings_t が 32 バイト（s の後ろの予約 12 バイト + CRC）。版 2 は s が 40 バイト（位置センサの項目を追加）、
  * 版 3 も 40 バイト（版 2 の予約 3 バイトを J10_MODE・HOME_SPEED に置き換え）で、
- * 新項目は s の直後に追加しただけなので CRC の位置は同じ。旧版は新項目を既定値で補って読む */
+ * 新項目は s の直後に追加しただけなので CRC の位置は同じ。旧版は新項目を既定値で補って読む。
+ * 版 4 は s が 48 バイト（VM 低電圧の 4 項目。初期の版 4 では末尾 2 バイトが予約の 0 で、fast_ms は読み込み時に既定値で補う）。版 1〜3 では s が 16 バイト目から
+ * （dword1 の後半 4 バイトは予約）だったが、48 バイトを収めるため版 4 では予約をなくして 12 バイト目から始める */
 #define REC_VERSION_V1 1u
 #define REC_VERSION_V2 2u
+#define REC_VERSION_V3 3u
 #define SETTINGS_V1_SIZE 32u
+#define SETTINGS_V3_SIZE 40u
+#define REC_BODY_SIZE  48u   /* 版 4 の s（12〜59 バイト目） */
+#define REC_BODY_V3_OFF 4u   /* 版 1〜3 の s は body の 4 バイト目（record 全体の 16 バイト目）から */
 
 typedef struct {
     /* dword0: 最後に書く（コミット印） */
     uint32_t magic;
     uint16_t version;
     uint16_t size;
-    /* dword1 */
+    /* dword1〜7: seq の後ろは s（版 4。位置がずれるのでバイト列で持つ）と CRC */
     uint32_t seq;
-    uint32_t reserved0;
-    /* dword2-6 */
-    settings_t s;
-    /* dword7 */
-    uint32_t reserved1;
+    uint8_t body[REC_BODY_SIZE];
     uint32_t crc;
 } record_t;
 
-_Static_assert(sizeof(settings_t) == 40, "settings_t layout changed: bump REC_VERSION");
+_Static_assert(sizeof(settings_t) == REC_BODY_SIZE, "settings_t layout changed: bump REC_VERSION");
 _Static_assert(offsetof(settings_t, gear_ratio) == SETTINGS_V1_SIZE, "v1 fields must stay in place");
-_Static_assert(offsetof(settings_t, j10_mode) + 3u == sizeof(settings_t), "v3 fields must fill the v2 reserved area");
+_Static_assert(offsetof(settings_t, vm_uv_fast_mv) == SETTINGS_V3_SIZE, "v4 fields must follow the v3 fields");
 _Static_assert(sizeof(record_t) == REC_SIZE, "record size");
 _Static_assert(offsetof(record_t, crc) == REC_SIZE - 4u, "crc must stay at the end (v1 compatible)");
+_Static_assert(offsetof(record_t, body) % 4u == 0u, "body must be word aligned");
 
 volatile bool nv_ecc_error;
 
@@ -81,6 +84,10 @@ void settings_defaults(settings_t *s)
     s->pa7_mode = DEF_PA7_MODE;
     s->j10_mode = DEF_J10_MODE;
     s->home_speed = DEF_HOME_SPEED;
+    s->vm_uv_fast_mv = DEF_VM_UV_FAST_MV;
+    s->vm_uv_slow_mv = DEF_VM_UV_SLOW_MV;
+    s->vm_uv_slow_ms = DEF_VM_UV_SLOW_MS;
+    s->vm_uv_fast_ms = DEF_VM_UV_FAST_MS;
 }
 
 static bool clamp16(uint16_t *v, uint16_t lo, uint16_t hi)
@@ -132,6 +139,20 @@ bool settings_sanitize(settings_t *s)
         changed = true;
     }
     changed |= clamp16(&s->home_speed, 1u, 0xFFFFu);
+    changed |= clamp16(&s->vm_uv_fast_mv, VM_UV_MV_MIN, VM_UV_MV_MAX);
+    changed |= clamp16(&s->vm_uv_slow_mv, VM_UV_MV_MIN, VM_UV_MV_MAX);
+    changed |= clamp16(&s->vm_uv_slow_ms, VM_UV_SLOW_MS_MIN, VM_UV_SLOW_MS_MAX);
+    if (s->vm_uv_fast_ms == 0) {
+        s->vm_uv_fast_ms = DEF_VM_UV_FAST_MS;   /* 0 は範囲外（旧レコードの予約領域と同じ値）。既定値に戻す */
+        changed = true;
+    }
+    changed |= clamp16(&s->vm_uv_fast_ms, VM_UV_FAST_MS_MIN, VM_UV_FAST_MS_MAX);
+    if (s->vm_uv_fast_mv >= s->vm_uv_slow_mv) {
+        /* どちらを直すべきか決められないので、組ごと既定値に戻す */
+        s->vm_uv_fast_mv = DEF_VM_UV_FAST_MV;
+        s->vm_uv_slow_mv = DEF_VM_UV_SLOW_MV;
+        changed = true;
+    }
     return changed;
 }
 
@@ -172,7 +193,8 @@ static slot_state_t read_slot(uint32_t addr, record_t *r)
     if (blank) {
         return SLOT_BLANK;
     }
-    bool layout_ok = ((r->version == REC_VERSION || r->version == REC_VERSION_V2) && r->size == sizeof(settings_t)) ||
+    bool layout_ok = (r->version == REC_VERSION && r->size == sizeof(settings_t)) ||
+                     ((r->version == REC_VERSION_V2 || r->version == REC_VERSION_V3) && r->size == SETTINGS_V3_SIZE) ||
                      (r->version == REC_VERSION_V1 && r->size == SETTINGS_V1_SIZE);
     if (r->magic == REC_MAGIC && layout_ok &&
         r->crc == crc32((const uint8_t *)r, offsetof(record_t, crc))) {
@@ -214,11 +236,17 @@ bool settings_load(settings_t *s)
     if (!l.found) {
         return false;
     }
-    if (l.rec.version == REC_VERSION_V1) {
-        settings_defaults(s);                       /* 新項目（位置センサ・J10 関連）は既定値 */
-        memcpy(s, &l.rec.s, SETTINGS_V1_SIZE);
+    if (l.rec.version == REC_VERSION) {
+        memcpy(s, l.rec.body, sizeof *s);
+        if (s->vm_uv_fast_ms == 0) {
+            s->vm_uv_fast_ms = DEF_VM_UV_FAST_MS;   /* fast_ms 追加前に保存した版 4（この領域は予約の 0）。丸め報告にしない */
+        }
     } else {
-        *s = l.rec.s;
+        /* 版 1〜3: s は body の 4 バイト目から。新項目（版 1 は位置センサ・J10・VM しきい値、版 2 は J10・VM しきい値、
+         * 版 3 は VM しきい値）は既定値 */
+        settings_defaults(s);
+        uint32_t n = (l.rec.version == REC_VERSION_V1) ? SETTINGS_V1_SIZE : SETTINGS_V3_SIZE;
+        memcpy(s, l.rec.body + REC_BODY_V3_OFF, n);
         if (l.rec.version == REC_VERSION_V2) {
             /* 版 2 では同じ位置が予約領域（0）だった。新項目は既定値にする */
             s->j10_mode = DEF_J10_MODE;
@@ -262,7 +290,7 @@ bool settings_save(const settings_t *s)
     r.version = REC_VERSION;
     r.size = sizeof(settings_t);
     r.seq = l.found ? l.seq + 1u : 1u;
-    r.s = *s;
+    memcpy(r.body, s, sizeof *s);
     r.crc = crc32((const uint8_t *)&r, offsetof(record_t, crc));
 
     HAL_FLASH_Unlock();

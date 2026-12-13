@@ -291,8 +291,12 @@ class CliTest(unittest.TestCase):
         self.assertTrue(line["ENC_COUNT"].startswith("0x5C"))
         self.assertIn("-7", line["ENC_COUNT"])
         reads = [r for r in self.dev.requests if r[0] == p.CMD_CAN_REQUEST]
-        self.assertEqual(len(reads), 16)                             # 0x00〜0x5F を 6 B ずつ（0x5A〜0x5F が最後）
-        self.assertEqual(reads[-1][-2:], bytes([0x5A, 6]))
+        self.assertEqual(len(reads), 18)                             # 0x00〜0x67 を 6 B ずつ（0x66〜0x67 が最後）
+        self.assertEqual(reads[-1][-2:], bytes([0x66, 2]))
+        self.assertTrue(line["VM_UV_FAST_MS"].startswith("0x66"))
+        self.assertIn("100", line["VM_UV_FAST_MS"])
+        self.assertTrue(line["VM_UV_SLOW_MV"].startswith("0x62"))
+        self.assertIn("8500", line["VM_UV_SLOW_MV"])
 
     def test_regs_range(self) -> None:
         code, out, _ = run_cli(self.dev, "regs", "--start", "0x08", "--len", "4")

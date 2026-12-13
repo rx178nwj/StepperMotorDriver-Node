@@ -54,7 +54,9 @@ static uint8_t agc_snapshot;            /* AGC0/AGC1 の出力レベル（1 = �
 static bool vm_ok;
 static uint32_t vm_good_ms;
 static uint8_t vm_bad_count;
-static uint8_t vm_bad_reason;
+static uint32_t vm_uv_fast_acc_ms;   /* ENABLED 中、VM < vm_uv_fast_mv が続いている時間（範囲内に戻ると 0） */
+static uint32_t vm_uv_slow_acc_ms;   /* ENABLED 中、VM < vm_uv_slow_mv が続いている時間（範囲内に戻ると 0） */
+static uint8_t vm_ov_count;          /* ENABLED 中、VM が上限を超えた連続回数 */
 static bool temp_warn;
 
 static bool lo_armed;
@@ -150,6 +152,9 @@ static uint8_t cmd_enable(void)
     hold_active = false;
     idle_since = now;
     start_allowed_at = now + CURRENT_SETTLE_MS;
+    vm_uv_fast_acc_ms = 0;
+    vm_uv_slow_acc_ms = 0;
+    vm_ov_count = 0;
     drv_enable(true);
     state = APP_ENABLED;
     return RESULT_OK;
@@ -371,6 +376,7 @@ static const reg_def_t writable[] = {
     {0x28, 4}, {0x2C, 4}, {0x30, 4}, {0x34, 4}, {0x38, 4}, {0x3C, 2}, {0x3E, 2},
     {0x40, 4}, {0x44, 4}, {0x48, 4}, {0x4C, 4}, {0x50, 1},
     {0x54, 2}, {0x56, 2}, {0x58, 1}, {0x59, 1}, {0x5A, 2},
+    {0x60, 2}, {0x62, 2}, {0x64, 2}, {0x66, 2},
 };
 
 /* 停止中（パルス出力なし、起動待ちなし、原点復帰中でない）。各段の切り替えで一瞬パルスが止まる原点復帰中も含めない */
@@ -419,6 +425,10 @@ static uint8_t write_setting(uint8_t addr, const uint8_t *p)
     case 0x58: t.pa7_mode = p[0]; break;
     case 0x59: t.j10_mode = p[0]; break;
     case 0x5A: t.home_speed = rd16(p); break;
+    case 0x60: t.vm_uv_fast_mv = rd16(p); break;
+    case 0x62: t.vm_uv_slow_mv = rd16(p); break;
+    case 0x64: t.vm_uv_slow_ms = rd16(p); break;
+    case 0x66: t.vm_uv_fast_ms = rd16(p); break;
     default: return RESULT_INVALID;
     }
     if (settings_sanitize(&t)) {
@@ -588,6 +598,10 @@ void app_reg_read(uint8_t reg, uint8_t len, uint8_t *out)
     m[0x59] = cfg.j10_mode;
     wr16(&m[0x5A], cfg.home_speed);
     wr32(&m[0x5C], (uint32_t)j10_enc_count());
+    wr16(&m[0x60], cfg.vm_uv_fast_mv);
+    wr16(&m[0x62], cfg.vm_uv_slow_mv);
+    wr16(&m[0x64], cfg.vm_uv_slow_ms);
+    wr16(&m[0x66], cfg.vm_uv_fast_ms);
 
     for (uint32_t i = 0; i < len; i++) {
         uint32_t a = (uint32_t)reg + i;
@@ -822,8 +836,8 @@ void app_tick_10ms(uint32_t now_ms)
     shaft_angle_snapshot = position_shaft_angle(position_raw(), cfg.sensor_offset);
     agc_snapshot = drv_get_agc() ? 1u : 0u;
 
-    /* VM 判定（ヒステリシス + 連続回数） */
-    uint32_t lo = vm_ok ? VM_OK_MIN_MV : VM_OK_MIN_MV + VM_HYST_MV;
+    /* 電源 OK 判定（NO_VM・DISABLED の遷移用。下限は vm_uv_slow_mv、復帰側のみヒステリシス + 連続回数） */
+    uint32_t lo = vm_ok ? cfg.vm_uv_slow_mv : cfg.vm_uv_slow_mv + VM_HYST_MV;
     uint32_t hi = vm_ok ? VM_OK_MAX_MV : VM_OK_MAX_MV - VM_HYST_MV;
     if (mon.vm_mv >= lo && mon.vm_mv <= hi) {
         vm_bad_count = 0;
@@ -838,8 +852,35 @@ void app_tick_10ms(uint32_t now_ms)
         if (vm_bad_count < 0xFFu) vm_bad_count++;
         if (vm_ok && vm_bad_count >= VM_FAULT_SAMPLES) {
             vm_ok = false;
-            vm_bad_reason = mon.vm_mv < lo ? FAULT_VM_UV : FAULT_VM_OV;
         }
+    }
+
+    /* ENABLED 中の VM 保護。低電圧は一発判定（< vm_uv_fast_mv が vm_uv_fast_ms 続く）と継続判定（< vm_uv_slow_mv が
+     * vm_uv_slow_ms 続く）、過電圧は上限超過が連続 VM_FAULT_SAMPLES 回。ENABLED 以外ではカウンタを 0 に保つ */
+    bool uv_fault = false;
+    bool ov_fault = false;
+    if (state == APP_ENABLED) {
+        if (mon.vm_mv < cfg.vm_uv_fast_mv) {
+            if (vm_uv_fast_acc_ms < 0xFFFFFFu) vm_uv_fast_acc_ms += 10u;
+        } else {
+            vm_uv_fast_acc_ms = 0;
+        }
+        if (mon.vm_mv < cfg.vm_uv_slow_mv) {
+            if (vm_uv_slow_acc_ms < 0xFFFFFFu) vm_uv_slow_acc_ms += 10u;
+        } else {
+            vm_uv_slow_acc_ms = 0;
+        }
+        if (mon.vm_mv > VM_OK_MAX_MV) {
+            if (vm_ov_count < 0xFFu) vm_ov_count++;
+        } else {
+            vm_ov_count = 0;
+        }
+        uv_fault = vm_uv_fast_acc_ms >= cfg.vm_uv_fast_ms || vm_uv_slow_acc_ms >= cfg.vm_uv_slow_ms;
+        ov_fault = vm_ov_count >= VM_FAULT_SAMPLES;
+    } else {
+        vm_uv_fast_acc_ms = 0;
+        vm_uv_slow_acc_ms = 0;
+        vm_ov_count = 0;
     }
 
     switch (state) {
@@ -856,8 +897,8 @@ void app_tick_10ms(uint32_t now_ms)
         }
         break;
     case APP_ENABLED:
-        if (!vm_ok) {
-            enter_fault(vm_bad_reason);
+        if (uv_fault || ov_fault) {
+            enter_fault((uint8_t)((uv_fault ? FAULT_VM_UV : 0u) | (ov_fault ? FAULT_VM_OV : 0u)));
         }
         break;
     case APP_FAULT:

@@ -89,7 +89,7 @@ class StaticDefinitionTest(unittest.TestCase):
     def test_other_gets_undefined_names(self) -> None:
         other = {i.sym: i for i in self.items if i.group == "other"}
         self.assertIn("cfg", other)
-        self.assertEqual((other["cfg"].ctype, other["cfg"].nbytes), ("bytes", 40))
+        self.assertEqual((other["cfg"].ctype, other["cfg"].nbytes), ("bytes", 48))
         self.assertEqual(other["comm_stats"].nbytes, 36)
         self.assertEqual(other["usb_stats"].nbytes, 32)
         self.assertEqual(other["cfg.run_current_ma"].ctype, "u16")

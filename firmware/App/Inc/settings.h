@@ -30,7 +30,12 @@ typedef struct {
     /* ---- 以下はレコード版 3 で追加（J10、3.12 節）。版 1・2 のレコードは既定値で補う ---- */
     uint8_t  j10_mode;         /* 0 未使用、1 ENC、2 HOME */
     uint16_t home_speed;       /* 原点復帰の探索速度 [step/s]、1〜65535 */
-} settings_t;                  /* パディングなし（メモリ比較・保存でパディングの不定値を避ける） */
+    /* ---- 以下はレコード版 4 で追加（VM 低電圧しきい値、3.1 節）。版 1〜3 のレコードは既定値で補う ---- */
+    uint16_t vm_uv_fast_mv;    /* この電圧未満が vm_uv_fast_ms 続いたら FAULT [mV]、1000〜27000 かつ < vm_uv_slow_mv */
+    uint16_t vm_uv_slow_mv;    /* この電圧未満が vm_uv_slow_ms 続いたら FAULT [mV]、1000〜27000。電源 OK の下限でもある */
+    uint16_t vm_uv_slow_ms;    /* 10〜60000 ms */
+    uint16_t vm_uv_fast_ms;    /* 10〜60000 ms。版 4 の初期の保存レコードでは 0 の予約領域だった（読み込み時に既定値で補う） */
+} settings_t;                 /* パディングなし（メモリ比較・保存でパディングの不定値を避ける） */
 
 #define SETTINGS_FLAG_INVERT_DIR  (1u << 0)
 #define SETTINGS_FLAG_LOCAL_JOG   (1u << 1)

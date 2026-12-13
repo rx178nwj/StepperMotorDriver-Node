@@ -126,6 +126,11 @@ _SETTING_REGS: List[Tuple[str, str, str, int, int, Tuple[int, ...]]] = [
     ("PA7_MODE", "PA7 の機能", "", 0, 2, ()),
     ("J10_MODE", "J10 の機能", "", 0, 2, ()),
     ("HOME_SPEED", "原点復帰速度", "step/s", 1, 0xFFFF, ()),
+    # 低電圧しきい値。FAST < SLOW が必要（範囲外・逆転はファーム側が INVALID で拒否する。上げるときは SLOW から）
+    ("VM_UV_FAST_MV", "低電圧（一発）", "mV", 1000, 27000, ()),
+    ("VM_UV_SLOW_MV", "低電圧（継続）", "mV", 1000, 27000, ()),
+    ("VM_UV_SLOW_MS", "低電圧継続時間", "ms", 10, 60000, ()),
+    ("VM_UV_FAST_MS", "低電圧一発判定時間", "ms", 10, 60000, ()),
 ]
 
 _FAULT_BITS = _REG["FAULT"].bits

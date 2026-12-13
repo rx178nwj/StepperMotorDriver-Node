@@ -184,7 +184,7 @@ class OperationTest(WorkerCase):
         self.assertEqual(im.decode(im.build_items(None)[0], b"\x02") if False else rr.values["reg.RUN_CURRENT"],
                          (1500).to_bytes(2, "little"))
         self.assertEqual(rr.values["sym.cfg.run_current_ma"], (1500).to_bytes(2, "little"))
-        self.assertEqual(len(rr.values["sym.cfg"]), 40)
+        self.assertEqual(len(rr.values["sym.cfg"]), 48)
         self.assertTrue(any("sym.ghost" in e for e in rr.errors))
         # 範囲外は送らずにエラー
         r = self.write_result(wk.WriteReg("reg.RUN_CURRENT", 9999))
