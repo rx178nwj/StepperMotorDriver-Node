@@ -31,7 +31,7 @@ class FakeSerial:
         struct.pack_into("<3H", self.ram, 0x10, 1, 2, 65535)
         for i in range(300):
             self.ram[0x100 + i] = i & 0xFF
-        self.regs = bytearray(0x60)
+        self.regs = bytearray(0x68)
         self.regs[0x00] = 0xA3
         self.regs[0x03] = BOARD_ID
         self.regs[0x04] = 2
@@ -41,6 +41,7 @@ class FakeSerial:
         self.regs[0x59] = 2                        # J10_MODE=HOME
         struct.pack_into("<H", self.regs, 0x5A, 800)
         struct.pack_into("<i", self.regs, 0x5C, -7)
+        struct.pack_into("<4H", self.regs, 0x60, 6000, 8500, 1000, 100)   # VM_UV_FAST_MV / SLOW_MV / SLOW_MS / FAST_MS
         struct.pack_into("<i", self.regs, 0x08, -100)
         struct.pack_into("<H", self.regs, 0x10, 24000)
         self.connected = False

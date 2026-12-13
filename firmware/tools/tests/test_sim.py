@@ -183,7 +183,7 @@ class CanTest(SimCase):
     def test_read_write_and_invalid(self) -> None:
         self.link.connect()
         self.assertEqual(self.rd(0x00, 4), bytes([0xA3, 0, 4, BOARD]))
-        self.assertEqual(self.rd(0x5E, 6)[2:], b"\xff\xff\xff\xff"[:4])    # マップ外は 0xFF
+        self.assertEqual(self.rd(0x66, 6)[2:], b"\xff\xff\xff\xff"[:4])    # マップ外（0x68 以降）は 0xFF
         self.assertEqual(self.rd(0x40, 4), bytes(4))                        # 書き込み専用は 0
         f = self.link.can_request(REQ, bytes([0x05, 0x04, 0x00]))           # 未定義の OP
         self.assertEqual(f[0].data, bytes([0xFF, 0x04, 0x02]))
@@ -305,7 +305,7 @@ class StateTest(SimCase):
         self.boot()
         self.assertEqual(self.link.wait_events(0), [])
         self.sim.set_vm_mv(5000)
-        self.advance(0.05)
+        self.advance(0.15)
         self.assertEqual(self.u(R_STATE), 3)
         self.assertEqual(self.u(R_FAULT), 0x08)
         events = self.link.wait_events(0)
@@ -321,6 +321,84 @@ class StateTest(SimCase):
         self.assertEqual(self.cmd(C_CLEAR_FAULT), OK)
         self.assertEqual((self.u(R_STATE), self.u(R_FAULT)), (1, 0))
         self.assertEqual(self.cmd(C_CLEAR_FAULT), REJECTED)
+
+    def test_vm_uv_slow_duration_and_exact_thresholds(self) -> None:
+        # 8499 mV は 990 ms では FAULT にならず 1000 ms で FAULT。6000 / 8500 ちょうどは対象外
+        self.boot()
+        self.sim.set_vm_mv(8499)
+        self.advance(0.99)
+        self.assertEqual((self.u(R_STATE), self.u(R_FAULT)), (2, 0))
+        self.advance(0.02)
+        self.assertEqual((self.u(R_STATE), self.u(R_FAULT)), (3, 0x08))
+        self.make()
+        self.boot()
+        self.sim.set_vm_mv(8500)
+        self.advance(3.0)
+        self.assertEqual((self.u(R_STATE), self.u(R_FAULT)), (2, 0))
+        # 途中で 8500 以上に戻ると積算は 0 に戻る
+        self.make()
+        self.boot()
+        self.sim.set_vm_mv(8499)
+        self.advance(0.9)
+        self.sim.set_vm_mv(8500)
+        self.advance(0.02)
+        self.sim.set_vm_mv(8499)
+        self.advance(0.9)
+        self.assertEqual((self.u(R_STATE), self.u(R_FAULT)), (2, 0))
+
+    def test_vm_uv_fast_duration(self) -> None:
+        # 5999 mV は 90 ms では FAULT にならず 100 ms で FAULT。6000 ちょうどは対象外
+        self.boot()
+        self.sim.set_vm_mv(6000)
+        self.advance(0.5)
+        self.assertEqual((self.u(R_STATE), self.u(R_FAULT)), (2, 0))
+        self.sim.set_vm_mv(5999)
+        self.advance(0.09)
+        self.assertEqual((self.u(R_STATE), self.u(R_FAULT)), (2, 0))
+        self.advance(0.02)
+        self.assertEqual((self.u(R_STATE), self.u(R_FAULT)), (3, 0x08))
+        # 途中で 6000 以上に戻ると積算は 0 に戻る
+        self.make()
+        self.boot()
+        self.sim.set_vm_mv(5999)
+        self.advance(0.09)
+        self.sim.set_vm_mv(6000)
+        self.advance(0.02)
+        self.sim.set_vm_mv(5999)
+        self.advance(0.09)
+        self.assertEqual((self.u(R_STATE), self.u(R_FAULT)), (2, 0))
+        self.advance(0.02)
+        self.assertEqual((self.u(R_STATE), self.u(R_FAULT)), (3, 0x08))
+        # 1 サンプルの谷は FAULT にならない
+        self.make()
+        self.boot()
+        self.sim.set_vm_mv(0)
+        self.advance(0.01)
+        self.sim.set_vm_mv(24000)
+        self.advance(0.5)
+        self.assertEqual((self.u(R_STATE), self.u(R_FAULT)), (2, 0))
+
+    def test_vm_uv_registers_read_write_invalid(self) -> None:
+        self.boot(enable=False)
+        self.assertEqual(self.rd(0x60, 6) + self.rd(0x66, 2), struct.pack("<4H", 6000, 8500, 1000, 100))
+        self.assertEqual(self.wr(0x60, struct.pack("<H", 7000)), OK)
+        self.assertEqual(self.wr(0x60, struct.pack("<H", 8500)), INVALID)      # fast >= slow
+        self.assertEqual(self.wr(0x62, struct.pack("<H", 6999)), INVALID)
+        self.assertEqual(self.wr(0x62, struct.pack("<H", 27001)), INVALID)
+        self.assertEqual(self.wr(0x64, struct.pack("<H", 9)), INVALID)
+        self.assertEqual(self.wr(0x64, struct.pack("<H", 60001)), INVALID)
+        self.assertEqual(self.wr(0x64, struct.pack("<H", 100)), OK)
+        self.assertEqual(self.wr(0x66, struct.pack("<H", 9)), INVALID)
+        self.assertEqual(self.wr(0x66, struct.pack("<H", 0)), INVALID)
+        self.assertEqual(self.wr(0x66, struct.pack("<H", 60001)), INVALID)
+        self.assertEqual(self.wr(0x66, struct.pack("<H", 300)), OK)
+        self.assertEqual(self.rd(0x60, 6) + self.rd(0x66, 2), struct.pack("<4H", 7000, 8500, 100, 300))
+        self.assertEqual(self.cmd(C_ENABLE), OK)
+        self.sim.set_vm_mv(8499)
+        self.advance(0.09)
+        self.assertEqual(self.u(R_STATE), 2)
+        self.advance(0.03)
+        self.assertEqual((self.u(R_STATE), self.u(R_FAULT)), (3, 0x08))
 
     def test_overvoltage_and_clear_without_vm(self) -> None:
         self.boot()
@@ -856,7 +934,7 @@ class SymbolTest(SimCase):
             self.assertEqual((info.name, info.addr, info.type, info.num), (e.name, e.addr, e.type, e.num))
             found = self.link.sym_find(info.name)
             self.assertEqual((found.index, found.addr, found.type, found.num), (i, e.addr, e.type, e.num))
-        self.assertEqual(self.link.sym_find("cfg").num, 40)
+        self.assertEqual(self.link.sym_find("cfg").num, 48)
         self.assertEqual(self.link.sym_find("comm_stats").num, 36)
         self.assertEqual(self.link.sym_find("usb_stats").num, 32)
         self.device_error(lambda: self.link.sym_find("Position"), 0x36)    # 大文字小文字を区別
@@ -878,7 +956,7 @@ class SymbolTest(SimCase):
         self.boot(enable=False)
         self.wr(R_MAX_SPEED, struct.pack("<I", 4242))
         s = {e.name: e for e in simmod.SYMBOLS}
-        whole = self.link.short_up(s["cfg"].addr, 40)
+        whole = self.link.short_up(s["cfg"].addr, 48)
         self.assertEqual(struct.unpack_from("<I", whole, 8)[0], 4242)
         self.assertEqual(whole, self.link.sym_upload(self.link.sym_find("cfg")))
         self.assertEqual(whole, simmod.Settings(max_speed=4242).pack())
@@ -892,9 +970,9 @@ class SymbolTest(SimCase):
         raw = b"cfg"
         ok = self.link.request(p.CMD_SYM_UPLOAD, bytes([3]) + raw + struct.pack("<HB", 8, 4))
         self.assertEqual(len(ok), 4)
-        self.assertEqual(len(self.link.request(p.CMD_SYM_UPLOAD, bytes([3]) + raw + struct.pack("<HB", 36, 0))), 4)
-        self.device_error(lambda: self.link.request(p.CMD_SYM_UPLOAD, bytes([3]) + raw + struct.pack("<HB", 40, 1)), 0x32)
-        self.device_error(lambda: self.link.request(p.CMD_SYM_UPLOAD, bytes([3]) + raw + struct.pack("<HB", 38, 4)), 0x32)
+        self.assertEqual(len(self.link.request(p.CMD_SYM_UPLOAD, bytes([3]) + raw + struct.pack("<HB", 36, 0))), 12)
+        self.device_error(lambda: self.link.request(p.CMD_SYM_UPLOAD, bytes([3]) + raw + struct.pack("<HB", 48, 1)), 0x32)
+        self.device_error(lambda: self.link.request(p.CMD_SYM_UPLOAD, bytes([3]) + raw + struct.pack("<HB", 46, 4)), 0x32)
         self.device_error(lambda: self.link.request(p.CMD_SYM_UPLOAD, bytes([3]) + raw + b"\x00"), 0x31)
 
     def test_sym_upload_position_matches_register(self) -> None:

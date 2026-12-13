@@ -33,7 +33,7 @@ python -m nemadbg [--port COMx] [--elf PATH] [--timeout MS] [--sim] <サブコ�
 | `read ADDR SIZE` | アドレス指定で読み、hex ダンプ（240 B ずつ分割） |
 | `read-var SYMBOL...` | ELF のシンボル表でアドレス・サイズを解決して読む（`--elf` 必須、build-id 不一致なら読まない） |
 | `can-req CAN_ID [DATA_HEX]` | CAN_REQUEST を実行し、基板が返す CAN フレームを表示 |
-| `regs [--start 0x00] [--len N]` | CAN レジスタ（3.8 節）を 0x5F まで読んで名前付きで表示（INPUT_STATUS 0x1E、J10_MODE 0x59、HOME_SPEED 0x5A、ENC_COUNT 0x5C を含む。FLAGS は bit3 AGC・bit4 HOME_ACTIVE_HIGH も表示） |
+| `regs [--start 0x00] [--len N]` | CAN レジスタ（3.8 節）を 0x67 まで読んで名前付きで表示（INPUT_STATUS 0x1E、J10_MODE 0x59、HOME_SPEED 0x5A、ENC_COUNT 0x5C、VM_UV_FAST_MV 0x60・VM_UV_SLOW_MV 0x62・VM_UV_SLOW_MS 0x64・VM_UV_FAST_MS 0x66 を含む。FLAGS は bit3 AGC・bit4 HOME_ACTIVE_HIGH も表示） |
 | `watch NAME... --interval SEC [--count N]` | 周期読み出し（Ctrl-C で終了） |
 | `events [--duration SEC]` | イベント（異常通知など）を表示し続ける |
 | `dfu [--yes]` | ROM ブートローダ（USB DFU）へ移行する（3.13 節）。確認プロンプトの後に CONNECT → ENTER_BOOTLOADER（KEY `0x544F4F42`）を送る。書き込みは行わない |

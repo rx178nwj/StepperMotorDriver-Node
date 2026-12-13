@@ -324,7 +324,8 @@ REG は読み書きを始める先頭アドレス。DATA は連続するレジ�
 **FAULT（0x05、ビット）**: bit0 OPD（開放負荷）、bit1 ISD（過電流）、bit2 TSD（ドライバ過熱）、bit3 VM_UV（電源低下）、bit4 VM_OV（電源過大）、bit5 OVERTEMP（基板温度 ≥ 80.0 °C）。
 
 状態遷移の要点:
-- VM が 10500〜28000 mV に 50 ms 安定すると NO_VM→DISABLED。範囲外が続くと DISABLED→NO_VM。ENABLED 中に VM 異常になると FAULT（VM_UV/VM_OV）。
+- VM が VM_UV_SLOW_MV + 500（既定 9000）〜27500 mV に 50 ms 安定すると NO_VM→DISABLED。VM_UV_SLOW_MV（既定 8500）未満または 28000 mV 超が 10 ms 周期で 2 回続くと DISABLED→NO_VM。
+- ENABLED 中の低電圧は 2 通りで FAULT（VM_UV）。一発：VM < VM_UV_FAST_MV（既定 6000 mV）が VM_UV_FAST_MS（既定 100 ms）続く（6000 以上に戻ると積算を 0 に戻す）。継続：VM < VM_UV_SLOW_MV（既定 8500 mV）が VM_UV_SLOW_MS（既定 1000 ms）続く（8500 以上に戻ると積算を 0 に戻す）。しきい値ちょうどは正常側。過電圧は VM > 28000 mV が 2 回連続で FAULT（VM_OV）。
 - 基板温度 70.0 °C 以上で STATUS bit5（警告）、80.0 °C 以上で FAULT（OVERTEMP）。
 - FAULT 解除は COMMAND=5（CLEAR_FAULT）。基板温度 ≥ 70 °C の間は REJECTED。
 
@@ -378,7 +379,12 @@ R=読み出し、W=書き込み専用、RW=両方。「保存」は設定の不�
 | 0x58 | PA7_MODE | u8 | 0 AD_IN、1 DIR、2 Z | 1 | 保存 |
 | 0x59 | J10_MODE | u8 | 0 未使用、1 ENC、2 HOME | 0 | 保存。停止中のみ変更可 |
 | 0x5A | HOME_SPEED | u16 | 1〜65535 step/s | 800 | 保存 |
+| 0x60 | VM_UV_FAST_MV | u16 | 1000〜27000 mV | 6000 | 保存。VM がこれ未満の状態が VM_UV_FAST_MS 続いたら FAULT（VM_UV）。VM_UV_SLOW_MV より小さいこと |
+| 0x62 | VM_UV_SLOW_MV | u16 | 1000〜27000 mV | 8500 | 保存。これ未満が VM_UV_SLOW_MS 続いたら FAULT（VM_UV）。電源 OK の下限でもある。VM_UV_FAST_MV より大きいこと |
+| 0x64 | VM_UV_SLOW_MS | u16 | 10〜60000 ms | 1000 | 保存。継続判定の時間（10 ms 周期で積算） |
+| 0x66 | VM_UV_FAST_MS | u16 | 10〜60000 ms | 100 | 保存。一発判定の時間（10 ms 周期で積算）。VM_UV_SLOW_MS との大小関係の制約はない |
 
+VM_UV_FAST_MV と VM_UV_SLOW_MV は、書いた結果が FAST < SLOW にならないと INVALID で拒否する（上げる側は SLOW から、下げる側は FAST から書く）。上限 27000 は、復帰側ヒステリシス（+500）と過電圧の復帰側（28000−500）を考えて決めた値。
 FLAGS のビット: bit0 方向反転、bit1 ローカルジョグ有効、bit2 センサ DIR、bit3 AGC、bit4 HOME 入力の論理（0=アクティブ Low、1=アクティブ High）。ENABLED 中に bit3（AGC）を変える FLAGS 書き込みは全体が REJECTED になる。
 
 **動作指令（書き込み専用）**
@@ -432,7 +438,7 @@ FLAGS のビット: bit0 方向反転、bit1 ローカルジョグ有効、bit2 
 | 設定を保存 | 0x103 | `01 50 07` |
 | 全局 STOP | 0x000 | `03` |
 
-STATE と FAULT のように隣り合うレジスタは 1 回の読み出しにまとめる（1 回最大 6 B）。0x00〜0x5F 全体を読むときは 6 B ずつ約 16 回（`nemadbg regs` の方式）。
+STATE と FAULT のように隣り合うレジスタは 1 回の読み出しにまとめる（1 回最大 6 B）。0x00〜0x67 全体を読むときは 6 B ずつ 18 回（`nemadbg regs` の方式）。
 
 ---
 

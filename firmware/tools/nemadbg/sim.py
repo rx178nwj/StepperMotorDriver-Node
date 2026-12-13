@@ -74,9 +74,15 @@ CMD_SYNC_POSITION, CMD_HOME_NEG, CMD_HOME_POS = 10, 11, 12
 J10_NONE, J10_ENC, J10_HOME = 0, 1, 2
 PA7_AD_IN, PA7_DIR, PA7_Z = 0, 1, 2
 
-VM_OK_MIN_MV, VM_OK_MAX_MV, VM_HYST_MV = 10500, 28000, 500
+VM_OK_MAX_MV, VM_HYST_MV = 28000, 500
 VM_STABLE_MS = 50
 VM_FAULT_SAMPLES = 2
+# 低電圧しきい値の設定範囲（config.h）。上限は VM_OK_MAX_MV - 2 * VM_HYST_MV
+VM_UV_MV_MIN, VM_UV_MV_MAX = 1000, VM_OK_MAX_MV - 2 * VM_HYST_MV
+VM_UV_SLOW_MS_MIN, VM_UV_SLOW_MS_MAX = 10, 60000
+VM_UV_FAST_MS_MIN, VM_UV_FAST_MS_MAX = 10, 60000
+DEF_VM_UV_FAST_MV, DEF_VM_UV_SLOW_MV, DEF_VM_UV_SLOW_MS = 6000, 8500, 1000
+DEF_VM_UV_FAST_MS = 100
 BOARD_TEMP_WARN_DC, BOARD_TEMP_FAULT_DC = 700, 800
 TEMP_INVALID = -32768
 CURRENT_MIN_MA, CURRENT_LIMIT_MA = 250, 3000
@@ -92,7 +98,7 @@ CAN_ID_FAULT_BASE = 0x080
 CAN_ID_REQUEST_BASE = 0x100
 CAN_ID_RESPONSE_BASE = 0x180
 
-REG_MAP_SIZE = 0x60
+REG_MAP_SIZE = 0x68
 BOOT_KEY = p.BOOT_KEY
 RESET_CSR_POWER_ON = 0x0C000000    # BORRSTF | PINRSTF
 BUILD_ID = hashlib.sha1(b"nemadbg-sim").digest()
@@ -118,7 +124,7 @@ class SimUnplugged(OSError):
 
 @dataclass
 class Settings:
-    """settings_t（パディングなし 40 B）。"""
+    """settings_t（パディングなし 48 B。末尾 2 B は明示パディングで常に 0）。"""
 
     run_current_ma: int = 1000
     hold_current_ma: int = 500
@@ -137,17 +143,22 @@ class Settings:
     pa7_mode: int = 1
     j10_mode: int = 0
     home_speed: int = 800
+    vm_uv_fast_mv: int = DEF_VM_UV_FAST_MV
+    vm_uv_slow_mv: int = DEF_VM_UV_SLOW_MV
+    vm_uv_slow_ms: int = DEF_VM_UV_SLOW_MS
+    vm_uv_fast_ms: int = DEF_VM_UV_FAST_MS
 
-    _FMT = "<HHBBHIIIIIHHHHBBH"
+    _FMT = "<HHBBHIIIIIHHHHBBHHHHH"
 
     def pack(self) -> bytes:
         return struct.pack(
             self._FMT, self.run_current_ma, self.hold_current_ma, self.microstep, self.flags, self.comm_timeout_ms,
             self.max_speed, self.accel, self.decel, self.start_speed, self.jog_speed, self.hold_delay_ms,
-            self.steps_per_rev, self.gear_ratio, self.sensor_offset, self.pa7_mode, self.j10_mode, self.home_speed)
+            self.steps_per_rev, self.gear_ratio, self.sensor_offset, self.pa7_mode, self.j10_mode, self.home_speed,
+            self.vm_uv_fast_mv, self.vm_uv_slow_mv, self.vm_uv_slow_ms, self.vm_uv_fast_ms)
 
 
-assert struct.calcsize(Settings._FMT) == 40
+assert struct.calcsize(Settings._FMT) == 48
 
 
 def _clamp(v: int, lo: int, hi: int) -> int:
@@ -175,6 +186,15 @@ def sanitize(s: Settings) -> bool:
     if s.j10_mode > J10_HOME:
         s.j10_mode = 0
     s.home_speed = _clamp(s.home_speed, 1, 0xFFFF)
+    s.vm_uv_fast_mv = _clamp(s.vm_uv_fast_mv, VM_UV_MV_MIN, VM_UV_MV_MAX)
+    s.vm_uv_slow_mv = _clamp(s.vm_uv_slow_mv, VM_UV_MV_MIN, VM_UV_MV_MAX)
+    s.vm_uv_slow_ms = _clamp(s.vm_uv_slow_ms, VM_UV_SLOW_MS_MIN, VM_UV_SLOW_MS_MAX)
+    if s.vm_uv_fast_ms == 0:
+        s.vm_uv_fast_ms = DEF_VM_UV_FAST_MS   # 0 は範囲外。下端ではなく既定値に戻す
+    s.vm_uv_fast_ms = _clamp(s.vm_uv_fast_ms, VM_UV_FAST_MS_MIN, VM_UV_FAST_MS_MAX)
+    if s.vm_uv_fast_mv >= s.vm_uv_slow_mv:
+        # どちらを直すべきか決められないので組ごと既定値に戻す
+        s.vm_uv_fast_mv, s.vm_uv_slow_mv = DEF_VM_UV_FAST_MV, DEF_VM_UV_SLOW_MV
     return s != o
 
 
@@ -186,6 +206,8 @@ _WRITABLE: List[Tuple[int, int, Optional[str]]] = [
     (0x40, 4, None), (0x44, 4, None), (0x48, 4, None), (0x4C, 4, None), (0x50, 1, None),
     (0x54, 2, "gear_ratio"), (0x56, 2, "sensor_offset"), (0x58, 1, "pa7_mode"), (0x59, 1, "j10_mode"),
     (0x5A, 2, "home_speed"),
+    (0x60, 2, "vm_uv_fast_mv"), (0x62, 2, "vm_uv_slow_mv"), (0x64, 2, "vm_uv_slow_ms"),
+    (0x66, 2, "vm_uv_fast_ms"),
 ]
 
 
@@ -213,7 +235,9 @@ _GROUPS: List[Tuple[str, bool, Optional[str], List[Tuple[str, int]]]] = [
         ("cfg.comm_timeout_ms", T_U16), ("cfg.max_speed", T_U32), ("cfg.accel", T_U32), ("cfg.decel", T_U32),
         ("cfg.start_speed", T_U32), ("cfg.jog_speed", T_U32), ("cfg.hold_delay_ms", T_U16),
         ("cfg.steps_per_rev", T_U16), ("cfg.gear_ratio", T_U16), ("cfg.sensor_offset", T_U16),
-        ("cfg.pa7_mode", T_U8), ("cfg.j10_mode", T_U8), ("_cfg.home_speed", T_U16)]),
+        ("cfg.pa7_mode", T_U8), ("cfg.j10_mode", T_U8), ("_cfg.home_speed", T_U16),
+        ("_cfg.vm_uv_fast_mv", T_U16), ("_cfg.vm_uv_slow_mv", T_U16), ("_cfg.vm_uv_slow_ms", T_U16),
+        ("_cfg.vm_uv_fast_ms", T_U16)]),
     ("sensor", False, None, [
         ("sensor.raw", T_U16), ("sensor.as_status", T_U8), ("sensor.fail_streak", T_U8), ("_sensor.magnet", T_U8),
         ("sensor.z_level", T_U8), ("_sensor.next_try_ms", T_U32), ("sensor.i2c_ok", T_U32), ("sensor.i2c_fail", T_U32),
@@ -290,7 +314,7 @@ SYM_INDEX: Dict[str, int] = {e.name: i for i, e in enumerate(SYMBOLS)}
 # 構造体全体の登録の大きさ（ファームの sizeof）
 assert len(SYMBOLS) == 116
 assert {e.name: e.num for e in SYMBOLS if e.type == T_BYTES} == {
-    "cfg": 40, "comm_stats": 36, "comm_diag": 68, "usb_stats": 32}
+    "cfg": 48, "comm_stats": 36, "comm_diag": 68, "usb_stats": 32}
 
 
 # ---------------------------------------------------------------- 原点復帰（home.c の移植）
@@ -459,7 +483,9 @@ class _Board:
         self.vm_ok = False
         self.vm_good_ms = 0
         self.vm_bad_count = 0
-        self.vm_bad_reason = 0
+        self.vm_uv_fast_acc_ms = 0
+        self.vm_uv_slow_acc_ms = 0
+        self.vm_ov_count = 0
         self.temp_warn = False
         self.lo_armed = False
         self.lo_arm_at = 0
@@ -599,6 +625,9 @@ class _Board:
         self.hold_active = False
         self.idle_since = self.now
         self.start_allowed_at = self.now + CURRENT_SETTLE_MS
+        self.vm_uv_fast_acc_ms = 0
+        self.vm_uv_slow_acc_ms = 0
+        self.vm_ov_count = 0
         self.state = STATE_ENABLED
         return RESULT_OK
 
@@ -1011,7 +1040,8 @@ class _Board:
         self.agc_snapshot = 1 if self.agc_pin else 0
 
         vm = self.mon_vm
-        lo = VM_OK_MIN_MV if self.vm_ok else VM_OK_MIN_MV + VM_HYST_MV
+        # 電源 OK 判定（NO_VM・DISABLED の遷移用）。下限は vm_uv_slow_mv、復帰側のみヒステリシス
+        lo = self.cfg.vm_uv_slow_mv if self.vm_ok else self.cfg.vm_uv_slow_mv + VM_HYST_MV
         hi = VM_OK_MAX_MV if self.vm_ok else VM_OK_MAX_MV - VM_HYST_MV
         if lo <= vm <= hi:
             self.vm_bad_count = 0
@@ -1025,7 +1055,29 @@ class _Board:
                 self.vm_bad_count += 1
             if self.vm_ok and self.vm_bad_count >= VM_FAULT_SAMPLES:
                 self.vm_ok = False
-                self.vm_bad_reason = FAULT_VM_UV if vm < lo else FAULT_VM_OV
+
+        # ENABLED 中の VM 保護。低電圧は一発（< vm_uv_fast_mv が vm_uv_fast_ms 続く）と継続（< vm_uv_slow_mv が vm_uv_slow_ms 続く）、
+        # 過電圧は上限超過が連続 VM_FAULT_SAMPLES 回。ENABLED 以外ではカウンタを 0 に保つ
+        uv_fault = ov_fault = False
+        if self.state == STATE_ENABLED:
+            if vm < self.cfg.vm_uv_fast_mv:
+                self.vm_uv_fast_acc_ms = min(self.vm_uv_fast_acc_ms + 10, 0xFFFFFF)
+            else:
+                self.vm_uv_fast_acc_ms = 0
+            if vm < self.cfg.vm_uv_slow_mv:
+                self.vm_uv_slow_acc_ms = min(self.vm_uv_slow_acc_ms + 10, 0xFFFFFF)
+            else:
+                self.vm_uv_slow_acc_ms = 0
+            if vm > VM_OK_MAX_MV:
+                self.vm_ov_count = min(self.vm_ov_count + 1, 0xFF)
+            else:
+                self.vm_ov_count = 0
+            uv_fault = self.vm_uv_fast_acc_ms >= self.cfg.vm_uv_fast_ms or self.vm_uv_slow_acc_ms >= self.cfg.vm_uv_slow_ms
+            ov_fault = self.vm_ov_count >= VM_FAULT_SAMPLES
+        else:
+            self.vm_uv_fast_acc_ms = 0
+            self.vm_uv_slow_acc_ms = 0
+            self.vm_ov_count = 0
 
         if self.state == STATE_NO_VM:
             if self.vm_ok:
@@ -1036,8 +1088,8 @@ class _Board:
                 self._driver_sleep()
                 self.state = STATE_NO_VM
         elif self.state == STATE_ENABLED:
-            if not self.vm_ok:
-                self._enter_fault(self.vm_bad_reason)
+            if uv_fault or ov_fault:
+                self._enter_fault((FAULT_VM_UV if uv_fault else 0) | (FAULT_VM_OV if ov_fault else 0))
 
         t = self.mon_board_temp
         valid = t != TEMP_INVALID
@@ -1127,6 +1179,10 @@ class _Board:
         m[0x59] = c.j10_mode
         struct.pack_into("<H", m, 0x5A, c.home_speed)
         struct.pack_into("<i", m, 0x5C, self._enc_count())
+        struct.pack_into("<H", m, 0x60, c.vm_uv_fast_mv)
+        struct.pack_into("<H", m, 0x62, c.vm_uv_slow_mv)
+        struct.pack_into("<H", m, 0x64, c.vm_uv_slow_ms)
+        struct.pack_into("<H", m, 0x66, c.vm_uv_fast_ms)
         return bytes(m[reg + i] if reg + i < REG_MAP_SIZE else 0xFF for i in range(length))
 
     def _write_setting(self, addr: int, data: bytes, field: str) -> int:
@@ -1224,7 +1280,8 @@ class _Board:
             "cfg.start_speed": c.start_speed, "cfg.jog_speed": c.jog_speed, "cfg.hold_delay_ms": c.hold_delay_ms,
             "cfg.steps_per_rev": c.steps_per_rev, "cfg.gear_ratio": c.gear_ratio,
             "cfg.sensor_offset": c.sensor_offset, "cfg.pa7_mode": c.pa7_mode, "cfg.j10_mode": c.j10_mode,
-            "_cfg.home_speed": c.home_speed,
+            "_cfg.home_speed": c.home_speed, "_cfg.vm_uv_fast_mv": c.vm_uv_fast_mv,
+            "_cfg.vm_uv_slow_mv": c.vm_uv_slow_mv, "_cfg.vm_uv_slow_ms": c.vm_uv_slow_ms, "_cfg.vm_uv_fast_ms": c.vm_uv_fast_ms,
             "sensor.raw": self.s_raw, "sensor.as_status": self.s_as_status, "sensor.fail_streak": self.s_fail,
             "_sensor.magnet": int(self.s_magnet), "sensor.z_level": int(self.z_level and self.pa7_applied == PA7_Z),
             "_sensor.next_try_ms": self.s_next_try & 0xFFFFFFFF, "sensor.i2c_ok": self.s_i2c_ok,

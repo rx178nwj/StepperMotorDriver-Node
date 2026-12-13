@@ -47,7 +47,8 @@ static int g_fail;
 #define OFF_VERSION  4u
 #define OFF_SIZE     6u
 #define OFF_SEQ      8u
-#define OFF_SETTINGS 16u
+#define OFF_SETTINGS 16u       /* 版 1〜3 の設定の位置 */
+#define OFF_SETTINGS_V4 12u    /* 版 4 の設定の位置（48 バイト） */
 #define OFF_CRC      60u
 #define REC_MAGIC    0x4D53454Eu
 
@@ -208,6 +209,10 @@ static void mk(settings_t *s, unsigned i)
     s->pa7_mode = (uint8_t)(i % 3u);
     s->j10_mode = (uint8_t)(i % 3u);
     s->home_speed = (uint16_t)(1u + i * 7u);
+    s->vm_uv_fast_mv = (uint16_t)(1000u + i);
+    s->vm_uv_slow_mv = (uint16_t)(2000u + i * 3u);
+    s->vm_uv_slow_ms = (uint16_t)(10u + i * 5u);
+    s->vm_uv_fast_ms = (uint16_t)(10u + i * 7u);
 }
 
 static bool same(const settings_t *a, const settings_t *b)
@@ -243,18 +248,20 @@ static uint32_t crc32_ref(const uint8_t *p, uint32_t n)
     return ~c;
 }
 
-/* 旧版・新版のレコード（64 バイト）を組み立てる。ver 1 は先頭 32 バイトの設定だけ、ver 2・3 は 40 バイト */
+/* 旧版・新版のレコード（64 バイト）を組み立てる。ver 1 は先頭 32 バイトの設定だけ、ver 2・3 は 40 バイト（16 バイト目から）、
+ * ver 4 は 48 バイト（12 バイト目から） */
 static void build_rec(uint8_t *rec, unsigned ver, uint32_t seq, const settings_t *s)
 {
     uint16_t v = (uint16_t)ver;
-    uint16_t size = (ver == 1u) ? 32u : 40u;
+    uint16_t size = (ver == 1u) ? 32u : (ver == 4u ? 48u : 40u);
+    unsigned off = (ver == 4u) ? OFF_SETTINGS_V4 : OFF_SETTINGS;
     uint32_t magic = REC_MAGIC;
     memset(rec, 0xFF, REC_SIZE);
     memcpy(rec + OFF_MAGIC, &magic, 4);
     memcpy(rec + OFF_VERSION, &v, 2);
     memcpy(rec + OFF_SIZE, &size, 2);
     memcpy(rec + OFF_SEQ, &seq, 4);
-    memcpy(rec + OFF_SETTINGS, s, size);
+    memcpy(rec + off, s, size);
     uint32_t crc = crc32_ref(rec, OFF_CRC);
     memcpy(rec + OFF_CRC, &crc, 4);
 }
@@ -295,6 +302,10 @@ static void test_defaults(void)
     CHECK(s.pa7_mode == 1);
     CHECK(s.j10_mode == 0);
     CHECK(s.home_speed == 800);
+    CHECK(s.vm_uv_fast_mv == 6000);
+    CHECK(s.vm_uv_slow_mv == 8500);
+    CHECK(s.vm_uv_slow_ms == 1000);
+    CHECK(s.vm_uv_fast_ms == 100);
 
     /* 工場出荷値は範囲内（丸めが起きない） */
     settings_t t = s;
@@ -532,6 +543,58 @@ static void test_sanitize_out_of_range(void)
     CHECK(!settings_sanitize(&s));       /* 2 回目は何も変わらない */
 }
 
+/* VM 低電圧しきい値（FR-MON-02・04）: 範囲 1000〜27000 mV・10〜60000 ms（fast_ms も 10〜60000）、fast < slow */
+static void test_sanitize_vm_uv(void)
+{
+    settings_t d, s, e;
+    settings_defaults(&d);
+
+    /* 範囲内（端を含む）は変えない */
+    static const struct { uint16_t fast, slow, ms, fms; } ok[] = {
+        {6000, 8500, 1000, 100}, {1000, 1001, 10, 10}, {26999, 27000, 60000, 60000}, {1000, 27000, 10, 11}, {8499, 8500, 11, 9999}};
+    for (unsigned i = 0; i < sizeof ok / sizeof ok[0]; i++) {
+        s = d;
+        s.vm_uv_fast_mv = ok[i].fast;
+        s.vm_uv_slow_mv = ok[i].slow;
+        s.vm_uv_slow_ms = ok[i].ms;
+        s.vm_uv_fast_ms = ok[i].fms;
+        e = s;
+        CHECK(!settings_sanitize(&s));
+        CHECK(same(&s, &e));
+    }
+    /* 範囲外は丸めて true */
+    s = d; s.vm_uv_fast_mv = 999;   CHECK(settings_sanitize(&s)); CHECK(s.vm_uv_fast_mv == 1000);
+    s = d; s.vm_uv_fast_mv = 0;     CHECK(settings_sanitize(&s)); CHECK(s.vm_uv_fast_mv == 1000);
+    s = d; s.vm_uv_slow_mv = 27001; CHECK(settings_sanitize(&s)); CHECK(s.vm_uv_slow_mv == 27000);
+    s = d; s.vm_uv_slow_mv = 0xFFFF; CHECK(settings_sanitize(&s)); CHECK(s.vm_uv_slow_mv == 27000);
+    s = d; s.vm_uv_slow_ms = 9;     CHECK(settings_sanitize(&s)); CHECK(s.vm_uv_slow_ms == 10);
+    s = d; s.vm_uv_slow_ms = 0;     CHECK(settings_sanitize(&s)); CHECK(s.vm_uv_slow_ms == 10);
+    s = d; s.vm_uv_slow_ms = 60001; CHECK(settings_sanitize(&s)); CHECK(s.vm_uv_slow_ms == 60000);
+    s = d; s.vm_uv_fast_ms = 9;     CHECK(settings_sanitize(&s)); CHECK(s.vm_uv_fast_ms == 10);
+    s = d; s.vm_uv_fast_ms = 60001; CHECK(settings_sanitize(&s)); CHECK(s.vm_uv_fast_ms == 60000);
+    s = d; s.vm_uv_fast_ms = 0xFFFF; CHECK(settings_sanitize(&s)); CHECK(s.vm_uv_fast_ms == 60000);
+    /* 0 は範囲外：下端ではなく既定値（100）にする（fast_ms 追加前の版 4 の予約領域と同じ値） */
+    s = d; s.vm_uv_fast_ms = 0;     CHECK(settings_sanitize(&s)); CHECK(s.vm_uv_fast_ms == 100);
+    /* fast_ms と slow_ms の大小関係は問わない */
+    s = d; s.vm_uv_fast_ms = 5000; s.vm_uv_slow_ms = 10;
+    e = s;
+    CHECK(!settings_sanitize(&s));
+    CHECK(same(&s, &e));
+    /* fast >= slow は不可（組ごと既定値に戻す） */
+    s = d; s.vm_uv_fast_mv = 8500;
+    CHECK(settings_sanitize(&s));
+    CHECK(same(&s, &d));
+    s = d; s.vm_uv_fast_mv = 9000;
+    CHECK(settings_sanitize(&s));
+    CHECK(same(&s, &d));
+    s = d; s.vm_uv_slow_mv = 6000;
+    CHECK(settings_sanitize(&s));
+    CHECK(same(&s, &d));
+    s = d; s.vm_uv_fast_mv = 1500; s.vm_uv_slow_mv = 1500;
+    CHECK(settings_sanitize(&s));
+    CHECK(same(&s, &d));
+}
+
 /* 3.8 節の 0x25 FLAGS の bit3（AGC 有効）・bit4（HOME 論理）も定義済みで FR-NV-01 で保存対象。落とさない */
 static void test_sanitize_flags_p2(void)
 {
@@ -609,6 +672,17 @@ static void test_save_load(void)
     m.pa7_mode = 2;
     m.j10_mode = 2;
     m.home_speed = 0xFFFF;
+    m.vm_uv_fast_mv = 26999;
+    m.vm_uv_slow_mv = 27000;
+    m.vm_uv_slow_ms = 60000;
+    m.vm_uv_fast_ms = 60000;
+    CHECK(settings_save(&m));
+    CHECK(settings_load(&got));
+    CHECK(same(&got, &m));
+    m.vm_uv_fast_mv = 1000;
+    m.vm_uv_slow_mv = 1001;
+    m.vm_uv_slow_ms = 10;
+    m.vm_uv_fast_ms = 10;
     CHECK(settings_save(&m));
     CHECK(settings_load(&got));
     CHECK(same(&got, &m));
@@ -663,7 +737,7 @@ static void test_page_switch_keeps_previous(void)
     uint8_t rec[REC_SIZE];
     settings_t s;
     mk(&s, 32);
-    build_rec(rec, 3, rec_seq(0, 31), &s);
+    build_rec(rec, 4, rec_seq(0, 31), &s);
     CHECK(memcmp(rec, slot_ptr(0, 31), REC_SIZE) == 0);
 }
 
@@ -831,6 +905,7 @@ static void test_old_versions(void)
     CHECK(same(&got, &expect));
     CHECK(got.gear_ratio == 20 && got.sensor_offset == 0 && got.pa7_mode == 1);
     CHECK(got.j10_mode == 0 && got.home_speed == 800);
+    CHECK(got.vm_uv_fast_mv == 6000 && got.vm_uv_slow_mv == 8500 && got.vm_uv_slow_ms == 1000);
     CHECK(got.run_current_ma == v1s.run_current_ma && got.steps_per_rev == v1s.steps_per_rev);
     CHECK(got.hold_delay_ms == v1s.hold_delay_ms && got.jog_speed == v1s.jog_speed);
 
@@ -847,6 +922,10 @@ static void test_old_versions(void)
     v2e = v2s;
     v2e.j10_mode = 0;
     v2e.home_speed = 800;
+    v2e.vm_uv_fast_mv = d.vm_uv_fast_mv;       /* 版 4 の項目は旧版では既定値 */
+    v2e.vm_uv_slow_mv = d.vm_uv_slow_mv;
+    v2e.vm_uv_slow_ms = d.vm_uv_slow_ms;
+    v2e.vm_uv_fast_ms = d.vm_uv_fast_ms;
     flash_reset();
     build_rec(rec, 2, 9, &v2s);
     memcpy(slot_ptr(1, 4), rec, REC_SIZE);
@@ -866,17 +945,58 @@ static void test_old_versions(void)
     CHECK(save_i(4));
     CHECK(loads_as(4));
 
-    /* 版 3 の完全なレコード */
-    settings_t v3s;
+    /* 版 3 の完全なレコード。版 4 の項目（VM 低電圧しきい値）は既定値になる */
+    settings_t v3s, v3e;
     mk(&v3s, 23);
+    v3e = v3s;
+    v3e.vm_uv_fast_mv = d.vm_uv_fast_mv;
+    v3e.vm_uv_slow_mv = d.vm_uv_slow_mv;
+    v3e.vm_uv_slow_ms = d.vm_uv_slow_ms;
+    v3e.vm_uv_fast_ms = d.vm_uv_fast_ms;
     flash_reset();
     build_rec(rec, 3, 9, &v3s);
     memcpy(slot_ptr(1, 4), rec, REC_SIZE);
     CHECK(settings_load(&got));
-    CHECK(same(&got, &v3s));
+    CHECK(same(&got, &v3e));
     CHECK(got.j10_mode == v3s.j10_mode && got.home_speed == v3s.home_speed);
+    CHECK(got.vm_uv_fast_mv == 6000 && got.vm_uv_slow_mv == 8500 && got.vm_uv_slow_ms == 1000 && got.vm_uv_fast_ms == 100);
 
-    /* 版 1・2・3 が混在: 連番が大きい方が最新 */
+    /* 版 4 の完全なレコード（12 バイト目から 48 バイト）。しきい値もそのまま読める */
+    settings_t v4s;
+    mk(&v4s, 24);
+    flash_reset();
+    build_rec(rec, 4, 9, &v4s);
+    memcpy(slot_ptr(1, 4), rec, REC_SIZE);
+    CHECK(settings_load(&got));
+    CHECK(same(&got, &v4s));
+    CHECK(got.vm_uv_fast_mv == 1024 && got.vm_uv_slow_mv == 2072 && got.vm_uv_slow_ms == 130 && got.vm_uv_fast_ms == 178);
+
+    /* fast_ms 追加前に保存された版 4（この領域が予約の 0）：読み込み時に既定値（100）で補う。範囲外の 0 のまま返さない */
+    settings_t v4old = v4s;
+    v4old.vm_uv_fast_ms = 0;
+    settings_t v4olde = v4s;
+    v4olde.vm_uv_fast_ms = d.vm_uv_fast_ms;
+    flash_reset();
+    build_rec(rec, 4, 9, &v4old);
+    memcpy(slot_ptr(1, 4), rec, REC_SIZE);
+    CHECK(settings_load(&got));
+    CHECK(same(&got, &v4olde));
+    CHECK(got.vm_uv_fast_ms == 100);
+    CHECK(!settings_sanitize(&got));      /* 読み込みで補ったので、丸めの報告にはならない */
+
+    /* 版 3 のあとに保存すると追記され、版 4 で読める。保存した版 4 のレコードは build_rec と同じバイト列 */
+    flash_reset();
+    build_rec(rec, 3, 9, &v3s);
+    memcpy(slot_ptr(0, 0), rec, REC_SIZE);
+    CHECK(save_i(5));
+    CHECK(loads_as(5));
+    CHECK(rec_seq(0, 1) == 10);
+    settings_t m5;
+    mk(&m5, 5);
+    build_rec(rec, 4, 10, &m5);
+    CHECK(memcmp(rec, slot_ptr(0, 1), REC_SIZE) == 0);
+
+    /* 版 1〜4 が混在: 連番が大きい方が最新 */
     flash_reset();
     build_rec(rec, 3, 3, &v3s);
     memcpy(slot_ptr(0, 0), rec, REC_SIZE);
@@ -891,7 +1011,11 @@ static void test_old_versions(void)
     build_rec(rec, 3, 6, &v3s);
     memcpy(slot_ptr(1, 1), rec, REC_SIZE);
     CHECK(settings_load(&got));
-    CHECK(same(&got, &v3s));
+    CHECK(same(&got, &v3e));
+    build_rec(rec, 4, 7, &v4s);
+    memcpy(slot_ptr(1, 2), rec, REC_SIZE);
+    CHECK(settings_load(&got));
+    CHECK(same(&got, &v4s));
 
     /* 版 1 で CRC が合わないもの、未知の版は無視 */
     flash_reset();
@@ -899,7 +1023,7 @@ static void test_old_versions(void)
     rec[OFF_SETTINGS + 3] ^= 0x10;
     memcpy(slot_ptr(0, 0), rec, REC_SIZE);
     CHECK(!settings_load(&got));
-    uint16_t bad_ver = 4;
+    uint16_t bad_ver = 5;
     build_rec(rec, 3, 6, &v3s);
     memcpy(rec + OFF_VERSION, &bad_ver, 2);
     uint32_t crc = crc32_ref(rec, OFF_CRC);
@@ -960,6 +1084,7 @@ int main(void)
     RUN(test_sanitize_in_range);
     RUN(test_sanitize_out_of_range);
     RUN(test_sanitize_flags_p2);
+    RUN(test_sanitize_vm_uv);
     RUN(test_load_empty);
     RUN(test_save_load);
     RUN(test_seq_and_pages);

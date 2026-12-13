@@ -77,12 +77,16 @@ REGISTERS: List[Reg] = [
     Reg(0x59, "J10_MODE", 1, False, "RW", enum=J10_MODE_NAMES),
     Reg(0x5A, "HOME_SPEED", 2, False, "RW"),
     Reg(0x5C, "ENC_COUNT", 4, True, "R"),
+    Reg(0x60, "VM_UV_FAST_MV", 2, False, "RW"),
+    Reg(0x62, "VM_UV_SLOW_MV", 2, False, "RW"),
+    Reg(0x64, "VM_UV_SLOW_MS", 2, False, "RW"),
+    Reg(0x66, "VM_UV_FAST_MS", 2, False, "RW"),
 ]
 
 INVALID_FFFF = ('AD_IN_MV', 'SENSOR_RAW')   # 無効時 0xFFFF
 INVALID_8000 = ('SHAFT_ANGLE',)   # 符号付き。無効時 0x8000（-32768）
 
-REG_END = 0x60   # レジスタ空間の終端（含まない）。regs は 0x5F まで読む
+REG_END = 0x68   # レジスタ空間の終端（含まない）。regs は 0x67 まで読む
 
 
 def decode_value(reg: Reg, raw: bytes) -> int:

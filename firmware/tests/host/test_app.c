@@ -277,7 +277,7 @@ static uint32_t crc32_ref(const uint8_t *p, uint32_t n)
     return ~c;
 }
 
-/* 保存設定（版 3、連番 1）を 1 件置く。レコードは settings.c と同じ 64 バイト（"NESM"、版、大きさ、連番、設定、CRC） */
+/* 保存設定（版 3、連番 1。VM 低電圧しきい値は旧版なので既定値になる）を 1 件置く。レコードは settings.c と同じ 64 バイト（"NESM"、版、大きさ、連番、設定、CRC） */
 static void nv_put(const settings_t *s)
 {
     uint8_t rec[64];
@@ -290,6 +290,24 @@ static void nv_put(const settings_t *s)
     memcpy(rec + 6, &size, 2);
     memcpy(rec + 8, &seq, 4);
     memcpy(rec + 16, s, 40);
+    uint32_t crc = crc32_ref(rec, 60);
+    memcpy(rec + 60, &crc, 4);
+    memcpy(g_nv, rec, sizeof rec);
+}
+
+/* 保存設定（版 4、連番 1）を 1 件置く。版 4 は設定が 48 バイトで 12 バイト目から */
+static void nv_put_v4(const settings_t *s)
+{
+    uint8_t rec[64];
+    memset(rec, 0xFF, sizeof rec);
+    uint32_t magic = 0x4D53454Eu;
+    uint16_t ver = 4, size = 48;
+    uint32_t seq = 1;
+    memcpy(rec + 0, &magic, 4);
+    memcpy(rec + 4, &ver, 2);
+    memcpy(rec + 6, &size, 2);
+    memcpy(rec + 8, &seq, 4);
+    memcpy(rec + 12, s, 48);
     uint32_t crc = crc32_ref(rec, 60);
     memcpy(rec + 60, &crc, 4);
     memcpy(g_nv, rec, sizeof rec);
@@ -457,6 +475,10 @@ static void test_read_fixed_and_defaults(void)
     CHECK(rd8(0x59) == 0);                    /* J10_MODE: 0（未使用） */
     CHECK(rd16(0x5A) == 800);                 /* HOME_SPEED */
     CHECK(rd32(0x5C) == 0);                   /* ENC_COUNT */
+    CHECK(rd16(0x60) == 6000);                /* VM_UV_FAST_MV */
+    CHECK(rd16(0x62) == 8500);                /* VM_UV_SLOW_MV */
+    CHECK(rd16(0x64) == 1000);                /* VM_UV_SLOW_MS */
+    CHECK(rd16(0x66) == 100);                 /* VM_UV_FAST_MS */
 }
 
 static void test_read_little_endian_and_span(void)
@@ -490,15 +512,16 @@ static void test_read_out_of_map_and_zero_regs(void)
 {
     setup();
     uint8_t b[6];
-    /* マップ外（0x60 以降）は 0xFF。0xFF をまたぐ読み出しも */
-    app_reg_read(0x60, 6, b);
+    /* マップ外（0x68 以降）は 0xFF。0xFF をまたぐ読み出しも */
+    app_reg_read(0x68, 6, b);
     for (int i = 0; i < 6; i++) CHECK(b[i] == 0xFF);
     app_reg_read(0xFA, 6, b);
     for (int i = 0; i < 6; i++) CHECK(b[i] == 0xFF);
     app_reg_read(0x80, 1, b);
     CHECK(b[0] == 0xFF);
-    /* マップの内側から外側へまたがる読み出し：外側のバイトは 0xFF（0x5E〜0x5F は仕様ではマップ内） */
-    app_reg_read(0x5E, 6, b);
+    /* マップの内側から外側へまたがる読み出し：外側のバイトは 0xFF（0x66〜0x67 は仕様ではマップ内） */
+    app_reg_read(0x66, 6, b);
+    CHECK(b[0] == 100 && b[1] == 0);
     for (int i = 2; i < 6; i++) CHECK(b[i] == 0xFF);
 
     /* 0x40〜0x50 は書き込み専用で、読み出すと 0。値を書いた後も 0 */
@@ -551,6 +574,11 @@ static void test_write_ranges(void)
         {0x58, 1, 0, 2, 3, 255},
         {0x59, 1, 0, 2, 3, 255},
         {0x5A, 2, 1, 65535, 0, 0},
+        /* VM 低電圧しきい値。fast < slow が必要なので、fast の上端は slow（既定 8500）未満、slow の下端は fast（既定 6000）超 */
+        {0x60, 2, 1000, 8499, 999, 8500},
+        {0x62, 2, 6001, 27000, 6000, 27001},
+        {0x64, 2, 10, 60000, 9, 60001},
+        {0x66, 2, 10, 60000, 9, 60001},
     };
     for (unsigned i = 0; i < sizeof t / sizeof t[0]; i++) {
         const range_t *r = &t[i];
@@ -695,7 +723,7 @@ static void test_partial_move_commands(void)
 /* 16bit レジスタ：仕様 FR-COM-08 は 32bit だけを規定している。実装は 16bit も全バイトでなければ反映しない */
 static void test_partial_16bit_writes(void)
 {
-    static const uint8_t regs[] = {0x20, 0x22, 0x26, 0x3C, 0x3E, 0x54, 0x56, 0x5A};
+    static const uint8_t regs[] = {0x20, 0x22, 0x26, 0x3C, 0x3E, 0x54, 0x56, 0x5A, 0x60, 0x62, 0x64, 0x66};
     for (unsigned i = 0; i < sizeof regs; i++) {
         setup();
         uint16_t before = rd16(regs[i]);
@@ -763,7 +791,7 @@ static void test_write_read_only_and_unmapped(void)
 {
     setup();
     static const uint8_t ro[] = {0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x0B, 0x0C, 0x10,
-                                 0x12, 0x14, 0x16, 0x18, 0x19, 0x1A, 0x1C, 0x1E, 0x1F, 0x60, 0x7F, 0xFF};
+                                 0x12, 0x14, 0x16, 0x18, 0x19, 0x1A, 0x1C, 0x1E, 0x1F, 0x68, 0x69, 0x7F, 0xFF};
     for (unsigned i = 0; i < sizeof ro; i++) {
         uint8_t before = rd8(ro[i]);
         CHECK(wr8(ro[i], 0x5A) == RESULT_INVALID);
@@ -920,15 +948,17 @@ static void test_config_status_dirty(void)
     CHECK((rd8(R_CFG_STATUS) & 0x01) == 0);
 }
 
-/* ---------------------------------------------------------------- P2：J10 のレジスタ（0x1E、0x59〜0x5F） */
+/* ---------------------------------------------------------------- P2：J10 のレジスタ（0x1E、0x59〜0x5F）。マップ末尾付近は 0x60〜0x67 の VM しきい値も見る */
 
 static void test_j10_registers(void)
 {
     setup();
-    /* マップの末尾は 0x5F。0x5F は ENC_COUNT の最上位バイト（0）、0x60 以降は 0xFF */
+    /* ENC_COUNT は 0x5C〜0x5F。0x5F は最上位バイト（0）で、続く 0x60 は VM_UV_FAST_MV の下位。マップの末尾は 0x67 */
     uint8_t b[6];
     app_reg_read(0x5F, 2, b);
-    CHECK(b[0] == 0 && b[1] == 0xFF);
+    CHECK(b[0] == 0 && b[1] == (6000 & 0xFF));
+    app_reg_read(0x67, 2, b);
+    CHECK(b[0] == 0 && b[1] == 0xFF);   /* VM_UV_FAST_MS（100）の上位バイトとマップ外 */
     app_reg_read(0x58, 6, b);   /* PA7_MODE、J10_MODE、HOME_SPEED(2)、ENC_COUNT の下位 2 バイト */
     CHECK(b[0] == 1 && b[1] == 0 && b[2] == (800 & 0xFF) && b[3] == (800 >> 8) && b[4] == 0 && b[5] == 0);
 
@@ -965,9 +995,9 @@ static void test_j10_registers(void)
     CHECK(rd32(0x5C) == 0);
     CHECK(wr8(0x1E, 0xFF) == RESULT_INVALID);
     CHECK(rd8(0x1E) == 0);
-    /* 0x60 以降は書けない */
-    CHECK(wr8(0x60, 1) == RESULT_INVALID);
-    CHECK(wr(0x5E, d, 4) == RESULT_INVALID);   /* マップの内側から外側へまたがる書き込み */
+    /* 0x68 以降は書けない */
+    CHECK(wr8(0x68, 1) == RESULT_INVALID);
+    CHECK(wr(0x66, d, 4) == RESULT_INVALID);   /* マップの内側から外側へまたがる書き込み */
 }
 
 /* J10_MODE は停止中（パルス出力なし）のみ書ける。動作中は 1（FR-J10-02）。HOME_SPEED は制限しない */
@@ -1966,7 +1996,7 @@ static void test_home_abort_by_fault(void)
     CHECK(wr8(0x50, CMD_HOME_POS) == RESULT_OK);
     tick1(3);
     g_vm_mv = 0;
-    tick10(2);
+    tick10(10);
     CHECK(rd8(R_STATE) == APP_FAULT);
     CHECK((rd8(R_INPUT) & 0x1C) == 0x10);
     g_vm_mv = 24000;
@@ -2080,7 +2110,7 @@ static void setup_clean(void)
     if (rd8(R_FAULT) != 0) {
         CHECK(wr8(0x50, CMD_ENABLE) == RESULT_OK);
         g_vm_mv = 0;
-        tick10(2);
+        tick10(10);
         CHECK(rd8(R_STATE) == APP_FAULT);
         g_vm_mv = 24000;
         tick10(6);
@@ -2107,11 +2137,11 @@ static void to_no_vm(void)
     CHECK(!g_awake);
 }
 
-/* FR-MON-02・03: 異常（NO_VM）からの復帰はヒステリシスの内側（11.0〜27.5 V）、かつ 50 ms 安定してから */
+/* FR-MON-02・03: 異常（NO_VM）からの復帰はヒステリシスの内側（VM_UV_SLOW_MV + 0.5 V〜27.5 V）、かつ 50 ms 安定してから */
 static void test_vm_recovery_hysteresis(void)
 {
-    /* 正常範囲（10.5〜28.0 V）の内側でもヒステリシス帯（10.5〜11.0、27.5〜28.0 V）では復帰しない */
-    static const uint32_t no[] = {0, 10499, 10600, 10999, 27501, 27900, 28001, 32000};
+    /* 正常範囲（8.5〜28.0 V）の内側でもヒステリシス帯（8.5〜9.0、27.5〜28.0 V）では復帰しない */
+    static const uint32_t no[] = {0, 8499, 8600, 8999, 27501, 27900, 28001, 32000};
     for (unsigned i = 0; i < sizeof no / sizeof no[0]; i++) {
         to_no_vm();
         g_vm_mv = no[i];
@@ -2119,7 +2149,7 @@ static void test_vm_recovery_hysteresis(void)
         CHECK(rd8(R_STATE) == APP_NO_VM);
         CHECK(!g_awake);
     }
-    static const uint32_t yes[] = {11001, 12000, 24000, 27499};
+    static const uint32_t yes[] = {9000, 9001, 12000, 24000, 27499, 27500};
     for (unsigned i = 0; i < sizeof yes / sizeof yes[0]; i++) {
         to_no_vm();
         g_vm_mv = yes[i];
@@ -2127,6 +2157,24 @@ static void test_vm_recovery_hysteresis(void)
         CHECK(rd8(R_STATE) == APP_DISABLED);
         CHECK(g_awake);
     }
+    /* しきい値の設定に追従する：VM_UV_SLOW_MV=12000 なら 12500 未満では復帰しない */
+    to_no_vm();
+    CHECK(wr16(0x62, 12000) == RESULT_OK);
+    g_vm_mv = 12499;
+    tick10(20);
+    CHECK(rd8(R_STATE) == APP_NO_VM);
+    g_vm_mv = 12500;
+    tick10(5);
+    CHECK(rd8(R_STATE) == APP_DISABLED);
+    /* DISABLED 中は VM_UV_SLOW_MV 未満が 2 回続くと NO_VM（1 回だけでは戻らない） */
+    g_vm_mv = 11999;
+    tick10(1);
+    CHECK(rd8(R_STATE) == APP_DISABLED);
+    g_vm_mv = 24000;
+    tick10(1);
+    g_vm_mv = 11999;
+    tick10(2);
+    CHECK(rd8(R_STATE) == APP_NO_VM);
 }
 
 /* FR-MON-03: 正常が 50 ms 続くまでスタンバイを解除しない。途中で乱れたら数え直す */
@@ -2154,54 +2202,446 @@ static void test_vm_stable_50ms_before_wake(void)
     CHECK(rd8(R_STATE) == APP_DISABLED);
 }
 
-/* FR-MON-02・04: ENABLED 中の正常範囲は 10.5〜28.0 V。範囲内なら長く続けても FAULT にならない */
+/* FR-MON-02・04: ENABLED 中は VM_UV_SLOW_MV（8.5 V）以上〜28.0 V なら長く続けても FAULT にならない */
 static void test_vm_enabled_in_range(void)
 {
-    static const uint32_t ok[] = {10501, 10600, 11000, 24000, 27900, 27999};
+    static const uint32_t ok[] = {8500, 8501, 11000, 24000, 27900, 27999, 28000};
     for (unsigned i = 0; i < sizeof ok / sizeof ok[0]; i++) {
         to_enabled_clean();
         g_vm_mv = ok[i];
-        tick10(20);
+        tick10(300);
         CHECK(rd8(R_STATE) == APP_ENABLED);
         CHECK(rd8(R_FAULT) == 0);
     }
 }
 
-/* FR-MON-04: ENABLED 中の範囲外は 10 ms 周期で 2 回連続したとき FAULT。1 回だけでは遷移しない。
- * FAULT ビットは bit3 = VM 低、bit4 = VM 高（レジスタ表 0x05） */
-static void test_vm_enabled_fault_two_consecutive(void)
+/* FR-MON-04（低電圧・一発）: VM_UV_FAST_MV（6000 mV）未満が VM_UV_FAST_MS（100 ms）続いたら FAULT（bit3）。
+ * 10 ms 周期で積算: 9 回（90 ms）は FAULT にならず、10 回（100 ms）目で FAULT。ちょうど 6000 は対象外 */
+static void test_vm_uv_fast_duration(void)
 {
-    static const struct { uint32_t mv; uint8_t bit; } c[] = {
-        {10499, 0x08}, {5000, 0x08}, {0, 0x08}, {28001, 0x10}, {32000, 0x10},
-    };
-    for (unsigned i = 0; i < sizeof c / sizeof c[0]; i++) {
+    static const uint32_t bad[] = {5999, 5000, 1, 0};
+    for (unsigned i = 0; i < sizeof bad / sizeof bad[0]; i++) {
         to_enabled_clean();
         calls_clear();
         dlog_clear();
-        g_vm_mv = c[i].mv;
+        g_vm_mv = bad[i];
+        tick10(9);                            /* 90 ms */
+        CHECK(rd8(R_STATE) == APP_ENABLED);
+        CHECK(rd8(R_FAULT) == 0);
+        tick10(1);                            /* 100 ms */
+        CHECK(rd8(R_STATE) == APP_FAULT);
+        CHECK(rd8(R_FAULT) == 0x08);
+        CHECK(strchr(g_calls, 'E') != NULL);  /* パルス停止 */
+        CHECK(strchr(g_dlog, 'D') != NULL);   /* EN=Low */
+        CHECK(strchr(g_dlog, 'Z') != NULL);   /* スタンバイ */
+    }
+    /* 長く正常だった後の谷でも、100 ms 続けば FAULT */
+    to_enabled_clean();
+    tick10(50);
+    g_vm_mv = 5999;
+    tick10(9);
+    CHECK(rd8(R_STATE) == APP_ENABLED);
+    tick10(1);
+    CHECK(rd8(R_STATE) == APP_FAULT);
+    CHECK(rd8(R_FAULT) == 0x08);
+
+    /* 1 サンプルの谷は FAULT にならない */
+    to_enabled_clean();
+    g_vm_mv = 0;
+    tick10(1);
+    g_vm_mv = 24000;
+    tick10(50);
+    CHECK(rd8(R_STATE) == APP_ENABLED);
+    CHECK(rd8(R_FAULT) == 0);
+
+    /* 途中で 6000 以上に戻ると積算を 0 に戻す：90 ms → 1 サンプル復帰（ちょうど 6000 でも戻る）→ 再び 90 ms では FAULT にならない */
+    to_enabled_clean();
+    g_vm_mv = 5999;
+    tick10(9);
+    g_vm_mv = 6000;
+    tick10(1);
+    g_vm_mv = 5999;
+    tick10(9);
+    CHECK(rd8(R_STATE) == APP_ENABLED);
+    CHECK(rd8(R_FAULT) == 0);
+    tick10(1);
+    CHECK(rd8(R_STATE) == APP_FAULT);
+    CHECK(rd8(R_FAULT) == 0x08);
+
+    /* 谷を交互に繰り返しても（途中で復帰するので）FAULT にならない */
+    to_enabled_clean();
+    for (int k = 0; k < 40; k++) {
+        g_vm_mv = 5999;
+        tick10(9);
+        g_vm_mv = 24000;
+        tick10(1);
+    }
+    CHECK(rd8(R_STATE) == APP_ENABLED);
+    CHECK(rd8(R_FAULT) == 0);
+
+    /* 再 ENABLE で積算は 0 から：DISABLE → ENABLE をまたいで持ち越さない */
+    to_enabled_clean();
+    g_vm_mv = 5999;
+    tick10(8);
+    CHECK(wr8(0x50, CMD_DISABLE) == RESULT_OK);
+    CHECK(wr8(0x50, CMD_ENABLE) == RESULT_OK);
+    tick10(9);
+    CHECK(rd8(R_STATE) == APP_ENABLED);
+
+    /* ちょうど 6000 は一発判定の対象外（継続判定の 8.5 V 未満には該当するので、1 s 未満なら FAULT にならない） */
+    to_enabled_clean();
+    g_vm_mv = 6000;
+    tick10(99);
+    CHECK(rd8(R_STATE) == APP_ENABLED);
+    CHECK(rd8(R_FAULT) == 0);
+}
+
+/* FR-MON-04（低電圧・継続）: VM_UV_SLOW_MV（8500 mV）未満が VM_UV_SLOW_MS（1000 ms）続いたら FAULT（bit3）。
+ * 10 ms 周期で積算: 99 回（990 ms）は FAULT にならず、100 回（1000 ms）目で FAULT。ちょうど 8500 は対象外 */
+static void test_vm_uv_slow_duration(void)
+{
+    to_enabled_clean();
+    g_vm_mv = 8499;
+    tick10(99);                               /* 990 ms */
+    CHECK(rd8(R_STATE) == APP_ENABLED);
+    CHECK(rd8(R_FAULT) == 0);
+    tick10(1);                                /* 1000 ms */
+    CHECK(rd8(R_STATE) == APP_FAULT);
+    CHECK(rd8(R_FAULT) == 0x08);
+
+    /* 6000 以上 8500 未満の全域で同じ */
+    static const uint32_t mid[] = {6000, 7000, 8000};
+    for (unsigned i = 0; i < sizeof mid / sizeof mid[0]; i++) {
+        to_enabled_clean();
+        g_vm_mv = mid[i];
+        tick10(99);
+        CHECK(rd8(R_STATE) == APP_ENABLED);
+        tick10(1);
+        CHECK(rd8(R_STATE) == APP_FAULT);
+        CHECK(rd8(R_FAULT) == 0x08);
+    }
+
+    /* ちょうど 8500 は対象外（積算されない） */
+    to_enabled_clean();
+    g_vm_mv = 8500;
+    tick10(300);
+    CHECK(rd8(R_STATE) == APP_ENABLED);
+    CHECK(rd8(R_FAULT) == 0);
+
+    /* 途中で 8500 以上に戻ると積算を 0 に戻す：990 ms → 1 サンプル復帰 → 再び 990 ms では FAULT にならない */
+    to_enabled_clean();
+    g_vm_mv = 8499;
+    tick10(99);
+    g_vm_mv = 8500;
+    tick10(1);
+    g_vm_mv = 8499;
+    tick10(99);
+    CHECK(rd8(R_STATE) == APP_ENABLED);
+    tick10(1);
+    CHECK(rd8(R_STATE) == APP_FAULT);
+    CHECK(rd8(R_FAULT) == 0x08);
+
+    /* 谷を交互に繰り返しても（途中で復帰するので）FAULT にならない */
+    to_enabled_clean();
+    for (int k = 0; k < 40; k++) {
+        g_vm_mv = 8499;
+        tick10(50);
+        g_vm_mv = 24000;
+        tick10(1);
+    }
+    CHECK(rd8(R_STATE) == APP_ENABLED);
+    CHECK(rd8(R_FAULT) == 0);
+
+    /* 再 ENABLE で積算は 0 から：DISABLE → ENABLE をまたいで持ち越さない */
+    to_enabled_clean();
+    g_vm_mv = 8499;
+    tick10(90);
+    CHECK(wr8(0x50, CMD_DISABLE) == RESULT_OK);
+    CHECK(wr8(0x50, CMD_ENABLE) == RESULT_OK);
+    tick10(98);
+    CHECK(rd8(R_STATE) == APP_ENABLED);
+}
+
+/* FAULT 解除後の積算は 0 から。VM が低いまま解除すると NO_VM、復帰すれば DISABLED（FR-MON-05 のとおり） */
+static void test_vm_uv_after_clear_fault(void)
+{
+    to_enabled_clean();
+    g_vm_mv = 5999;
+    tick10(10);
+    CHECK(rd8(R_STATE) == APP_FAULT);
+    tick10(3);                                /* vm_ok が false になる */
+    CHECK(wr8(0x50, CMD_CLEAR_FAULT) == RESULT_OK);
+    CHECK(rd8(R_FAULT) == 0);
+    CHECK(rd8(R_STATE) == APP_NO_VM);         /* 低電圧が続くので NO_VM */
+    g_vm_mv = 24000;
+    tick10(6);
+    CHECK(rd8(R_STATE) == APP_DISABLED);
+    CHECK(wr8(0x50, CMD_ENABLE) == RESULT_OK);
+    g_vm_mv = 8499;
+    tick10(99);
+    CHECK(rd8(R_STATE) == APP_ENABLED);       /* 前回の積算は残っていない */
+}
+
+/* 低電圧しきい値の設定が判定に反映される（CAN の書き込みで変更） */
+static void test_vm_uv_thresholds_configurable(void)
+{
+    /* fast = 7000：6999 が 100 ms で FAULT、7000 では FAULT にならない（slow 8500 なので積算は進む） */
+    to_enabled_clean();
+    CHECK(wr16(0x60, 7000) == RESULT_OK);
+    g_vm_mv = 7000;
+    tick10(10);
+    CHECK(rd8(R_STATE) == APP_ENABLED);
+    g_vm_mv = 6999;
+    tick10(9);
+    CHECK(rd8(R_STATE) == APP_ENABLED);
+    tick10(1);
+    CHECK(rd8(R_STATE) == APP_FAULT);
+    CHECK(rd8(R_FAULT) == 0x08);
+
+    /* fast_ms = 300：5999 が 290 ms は大丈夫、300 ms で FAULT（slow は 1000 ms のまま） */
+    to_enabled_clean();
+    CHECK(wr16(0x66, 300) == RESULT_OK);
+    g_vm_mv = 5999;
+    tick10(29);
+    CHECK(rd8(R_STATE) == APP_ENABLED);
+    tick10(1);
+    CHECK(rd8(R_STATE) == APP_FAULT);
+    CHECK(rd8(R_FAULT) == 0x08);
+
+    /* fast_ms = 10（最小）：1 サンプルで FAULT */
+    to_enabled_clean();
+    CHECK(wr16(0x66, 10) == RESULT_OK);
+    g_vm_mv = 5999;
+    tick10(1);
+    CHECK(rd8(R_STATE) == APP_FAULT);
+
+    /* fast_ms = 60000（最大）：59990 ms は大丈夫（5999 回）、60000 ms で FAULT。
+     * slow_ms も 60000 にしておく（既定の 1000 ms では継続判定が先に効くため） */
+    to_enabled_clean();
+    CHECK(wr16(0x64, 60000) == RESULT_OK);
+    CHECK(wr16(0x66, 60000) == RESULT_OK);
+    g_vm_mv = 5999;
+    tick10(5999);
+    CHECK(rd8(R_STATE) == APP_ENABLED);
+    tick10(1);
+    CHECK(rd8(R_STATE) == APP_FAULT);
+    CHECK(rd8(R_FAULT) == 0x08);
+
+    /* fast_ms と slow_ms の併用（既定）：5999 mV は 100 ms、8499 mV は 1000 ms で FAULT */
+    to_enabled_clean();
+    g_vm_mv = 8499;
+    tick10(99);
+    CHECK(rd8(R_STATE) == APP_ENABLED);
+    tick10(1);
+    CHECK(rd8(R_STATE) == APP_FAULT);
+    to_enabled_clean();
+    g_vm_mv = 5999;
+    tick10(10);
+    CHECK(rd8(R_STATE) == APP_FAULT);
+    /* 8499 → 5999 に下がると fast は 5999 になってからの 100 ms。slow の積算（8499 から）は続いている */
+    to_enabled_clean();
+    g_vm_mv = 8499;
+    tick10(50);
+    g_vm_mv = 5999;
+    tick10(9);
+    CHECK(rd8(R_STATE) == APP_ENABLED);
+    tick10(1);
+    CHECK(rd8(R_STATE) == APP_FAULT);
+    /* fast_ms が slow_ms より長くてもよい（大小関係の制約なし）：slow_ms = 100、fast_ms = 500 */
+    to_enabled_clean();
+    CHECK(wr16(0x64, 100) == RESULT_OK);
+    CHECK(wr16(0x66, 500) == RESULT_OK);
+    g_vm_mv = 5999;
+    tick10(9);
+    CHECK(rd8(R_STATE) == APP_ENABLED);
+    tick10(1);                                /* slow の 100 ms が先に満了 */
+    CHECK(rd8(R_STATE) == APP_FAULT);
+
+    /* slow_mv = 12000、slow_ms = 100：11999 が 90 ms は大丈夫、100 ms で FAULT */
+    to_enabled_clean();
+    CHECK(wr16(0x62, 12000) == RESULT_OK);
+    CHECK(wr16(0x64, 100) == RESULT_OK);
+    g_vm_mv = 11999;
+    tick10(9);
+    CHECK(rd8(R_STATE) == APP_ENABLED);
+    tick10(1);
+    CHECK(rd8(R_STATE) == APP_FAULT);
+    CHECK(rd8(R_FAULT) == 0x08);
+
+    /* slow_ms = 10（最小）：1 サンプルで FAULT */
+    to_enabled_clean();
+    CHECK(wr16(0x64, 10) == RESULT_OK);
+    g_vm_mv = 8499;
+    tick10(1);
+    CHECK(rd8(R_STATE) == APP_FAULT);
+
+    /* slow_ms = 60000（最大）：59990 ms は大丈夫（5999 回）、60000 ms で FAULT */
+    to_enabled_clean();
+    CHECK(wr16(0x64, 60000) == RESULT_OK);
+    g_vm_mv = 8499;
+    tick10(5999);
+    CHECK(rd8(R_STATE) == APP_ENABLED);
+    tick10(1);
+    CHECK(rd8(R_STATE) == APP_FAULT);
+}
+
+/* 低電圧しきい値の書き込み：範囲内で fast < slow を保つ順に書ける。不正値は INVALID で値は変わらない（CAN 経由と同じ app_reg_write） */
+static void test_vm_uv_register_write_rules(void)
+{
+    setup();
+    CHECK(wr16(0x60, 5000) == RESULT_OK);
+    CHECK(rd16(0x60) == 5000);
+    CHECK((rd8(R_CFG_STATUS) & 0x02) != 0);   /* 未保存の変更あり */
+    /* fast >= slow は拒否 */
+    CHECK(wr16(0x60, 8500) == RESULT_INVALID);
+    CHECK(rd16(0x60) == 5000);
+    CHECK(wr16(0x62, 5000) == RESULT_INVALID);
+    CHECK(rd16(0x62) == 8500);
+    CHECK(wr16(0x62, 4000) == RESULT_INVALID);
+    CHECK(rd16(0x62) == 8500);
+    /* 範囲外 */
+    CHECK(wr16(0x60, 999) == RESULT_INVALID);
+    CHECK(wr16(0x62, 27001) == RESULT_INVALID);
+    CHECK(wr16(0x64, 9) == RESULT_INVALID);
+    CHECK(wr16(0x64, 60001) == RESULT_INVALID);
+    CHECK(wr16(0x66, 9) == RESULT_INVALID);
+    CHECK(wr16(0x66, 0) == RESULT_INVALID);
+    CHECK(wr16(0x66, 60001) == RESULT_INVALID);
+    CHECK(rd16(0x60) == 5000 && rd16(0x62) == 8500 && rd16(0x64) == 1000 && rd16(0x66) == 100);
+    CHECK(wr16(0x66, 10) == RESULT_OK);
+    CHECK(wr16(0x66, 60000) == RESULT_OK);
+    CHECK(rd16(0x66) == 60000);
+    CHECK(wr16(0x66, 100) == RESULT_OK);
+    /* fast_ms と slow_ms の大小は問わない */
+    CHECK(wr16(0x64, 10) == RESULT_OK);
+    CHECK(wr16(0x66, 5000) == RESULT_OK);
+    CHECK(wr16(0x64, 1000) == RESULT_OK);
+    CHECK(wr16(0x66, 100) == RESULT_OK);
+    /* 上げる側は slow を先に、下げる側は fast を先に */
+    CHECK(wr16(0x62, 20000) == RESULT_OK);
+    CHECK(wr16(0x60, 15000) == RESULT_OK);
+    CHECK(rd16(0x60) == 15000 && rd16(0x62) == 20000);
+    /* 1 フレームで 4 つ（0x60〜0x67 は 8 バイト）：現在値を基準に 1 つずつ検証するので、順序が合えば全部反映 */
+    const uint8_t d[] = {0x70, 0x17, 0x34, 0x21, 0xE8, 0x03, 0x64, 0x00};   /* fast 6000 → 先に検証される。slow 8500、ms 1000、fast_ms 100 */
+    CHECK(wr(0x60, d, 8) == RESULT_OK);
+    CHECK(rd16(0x60) == 6000 && rd16(0x62) == 8500 && rd16(0x64) == 1000 && rd16(0x66) == 100);
+    /* 1 バイトだけの書き込み（部分書き込み）は拒否 */
+    CHECK(wr8(0x60, 0x10) == RESULT_INVALID);
+    CHECK(wr8(0x65, 0x10) == RESULT_INVALID);
+    CHECK(wr8(0x66, 0x10) == RESULT_INVALID);
+    CHECK(wr8(0x67, 0x10) == RESULT_INVALID);
+    CHECK(rd16(0x60) == 6000 && rd16(0x64) == 1000 && rd16(0x66) == 100);
+    /* 工場出荷値に戻る */
+    CHECK(wr16(0x62, 20000) == RESULT_OK);
+    CHECK(wr16(0x66, 777) == RESULT_OK);
+    CHECK(wr8(0x50, CMD_FACTORY_SETTINGS) == RESULT_OK);
+    CHECK(rd16(0x60) == 6000 && rd16(0x62) == 8500 && rd16(0x64) == 1000 && rd16(0x66) == 100);
+}
+
+/* 保存設定の読み込み：版 4 のレコードのしきい値が読める。版 3 のレコードは既定値で補う。LOAD でも反映 */
+static void test_vm_uv_saved_and_old_records(void)
+{
+    settings_t t;
+    settings_defaults(&t);
+    t.vm_uv_fast_mv = 4321;
+    t.vm_uv_slow_mv = 9876;
+    t.vm_uv_slow_ms = 2345;
+    t.vm_uv_fast_ms = 250;
+    t.run_current_ma = 1700;
+    nv_clear();
+    nv_put_v4(&t);
+    boot();
+    CHECK((rd8(R_CFG_STATUS) & 0x01) != 0);
+    CHECK(rd16(0x20) == 1700);
+    CHECK(rd16(0x60) == 4321 && rd16(0x62) == 9876 && rd16(0x64) == 2345 && rd16(0x66) == 250);
+    CHECK((rd8(R_CFG_STATUS) & 0x08) == 0);   /* 補正なし */
+    /* 読み込んだしきい値が判定に効く：9876 + 500 未満では起動しない側を NO_VM → 復帰で確認 */
+    CHECK(wr8(0x50, CMD_ENABLE) == RESULT_OK);
+    g_vm_mv = 4322;                           /* fast 4321 以上、slow 9876 未満 */
+    tick10(234);
+    CHECK(rd8(R_STATE) == APP_ENABLED);
+    tick10(1);                                /* 2350 ms */
+    CHECK(rd8(R_STATE) == APP_FAULT);
+    /* LOAD で書き換えた値が保存値に戻る */
+    CHECK(wr16(0x60, 1000) == RESULT_OK);
+    g_vm_mv = 24000;
+    tick10(6);
+    CHECK(wr8(0x50, CMD_CLEAR_FAULT) == RESULT_OK);
+    CHECK(wr8(0x50, CMD_LOAD_SETTINGS) == RESULT_OK);
+    CHECK(rd16(0x60) == 4321);
+
+    /* 版 3（40 バイト）の保存設定：しきい値は既定値 */
+    settings_defaults(&t);
+    t.run_current_ma = 1700;
+    nv_clear();
+    nv_put(&t);
+    boot();
+    CHECK((rd8(R_CFG_STATUS) & 0x01) != 0);
+    CHECK(rd16(0x20) == 1700);
+    CHECK(rd16(0x60) == 6000 && rd16(0x62) == 8500 && rd16(0x64) == 1000 && rd16(0x66) == 100);
+
+    /* fast_ms 追加前に保存された版 4（この領域が予約の 0）：既定値 100 で補い、補正（CORRECTED）にはしない */
+    settings_defaults(&t);
+    t.vm_uv_fast_ms = 0;
+    t.run_current_ma = 1700;
+    nv_clear();
+    nv_put_v4(&t);
+    boot();
+    CHECK((rd8(R_CFG_STATUS) & 0x01) != 0);
+    CHECK(rd16(0x20) == 1700);
+    CHECK(rd16(0x66) == 100);
+    CHECK((rd8(R_CFG_STATUS) & 0x08) == 0);
+
+    /* 版 4 でも範囲外・fast >= slow の保存値は補正される（CORRECTED） */
+    settings_defaults(&t);
+    t.vm_uv_fast_mv = 9000;
+    t.vm_uv_slow_mv = 8000;
+    nv_clear();
+    nv_put_v4(&t);
+    boot();
+    CHECK(rd16(0x60) == 6000 && rd16(0x62) == 8500);
+}
+
+/* FR-MON-04（過電圧）: ENABLED 中に 28.0 V 超が 10 ms 周期で 2 回連続したとき FAULT（bit4）。1 回だけでは遷移しない。ちょうど 28000 は対象外 */
+static void test_vm_enabled_fault_overvoltage(void)
+{
+    static const uint32_t bad[] = {28001, 32000};
+    for (unsigned i = 0; i < sizeof bad / sizeof bad[0]; i++) {
+        to_enabled_clean();
+        calls_clear();
+        dlog_clear();
+        g_vm_mv = bad[i];
         tick10(1);
         CHECK(rd8(R_STATE) == APP_ENABLED);   /* 1 回だけでは遷移しない */
         CHECK(rd8(R_FAULT) == 0);
         tick10(1);
         CHECK(rd8(R_STATE) == APP_FAULT);
-        CHECK(rd8(R_FAULT) == c[i].bit);
+        CHECK(rd8(R_FAULT) == 0x10);
         CHECK(strchr(g_calls, 'E') != NULL);  /* パルス停止 */
         CHECK(strchr(g_dlog, 'D') != NULL);   /* EN=Low */
         CHECK(strchr(g_dlog, 'Z') != NULL);   /* スタンバイ */
     }
-
     /* 1 回だけ範囲外で、次が正常なら数え直す（交互に繰り返しても FAULT にならない） */
-    for (int high = 0; high <= 1; high++) {
-        to_enabled_clean();
-        for (int k = 0; k < 10; k++) {
-            g_vm_mv = high ? 28001 : 10499;
-            tick10(1);
-            g_vm_mv = 24000;
-            tick10(1);
-        }
-        CHECK(rd8(R_STATE) == APP_ENABLED);
-        CHECK(rd8(R_FAULT) == 0);
+    to_enabled_clean();
+    for (int k = 0; k < 10; k++) {
+        g_vm_mv = 28001;
+        tick10(1);
+        g_vm_mv = 24000;
+        tick10(1);
     }
+    CHECK(rd8(R_STATE) == APP_ENABLED);
+    CHECK(rd8(R_FAULT) == 0);
+    /* 低電圧の継続中に過電圧になっても、過電圧は 2 回連続で検出する（vm_ok の状態によらない） */
+    to_enabled_clean();
+    g_vm_mv = 8000;
+    tick10(5);                                /* 電源 OK は失われるが、まだ FAULT ではない */
+    CHECK(rd8(R_STATE) == APP_ENABLED);
+    g_vm_mv = 30000;
+    tick10(1);
+    CHECK(rd8(R_STATE) == APP_ENABLED);
+    tick10(1);
+    CHECK(rd8(R_STATE) == APP_FAULT);
+    CHECK(rd8(R_FAULT) == 0x10);
 }
 
 /* FR-MON-06・07: 基板温度 70 °C 以上で警告（STATUS bit5）、80 °C 以上で過熱異常（FAULT bit5）。ENABLED 中。
@@ -2294,7 +2734,7 @@ static void test_fault_notify_once(void)
     tick1(2);
     CHECK(g_notify_calls == 0u);
     g_vm_mv = 0;
-    tick10(2);
+    tick10(10);
     CHECK(rd8(R_STATE) == APP_FAULT);
     tick1(1);
     CHECK(g_notify_calls == 1u);
@@ -2578,7 +3018,7 @@ static void test_chord_clears_fault(void)
 {
     to_enabled_clean();
     g_vm_mv = 0;
-    tick10(2);
+    tick10(10);
     CHECK(rd8(R_STATE) == APP_FAULT);
     g_vm_mv = 24000;
     tick10(6);                                /* 原因を取り除く */
@@ -2710,7 +3150,13 @@ int main(void)
     RUN(test_vm_recovery_hysteresis);
     RUN(test_vm_stable_50ms_before_wake);
     RUN(test_vm_enabled_in_range);
-    RUN(test_vm_enabled_fault_two_consecutive);
+    RUN(test_vm_uv_fast_duration);
+    RUN(test_vm_uv_slow_duration);
+    RUN(test_vm_uv_after_clear_fault);
+    RUN(test_vm_uv_thresholds_configurable);
+    RUN(test_vm_uv_register_write_rules);
+    RUN(test_vm_uv_saved_and_old_records);
+    RUN(test_vm_enabled_fault_overvoltage);
     RUN(test_board_temp_warn_and_fault);
     RUN(test_comm_timeout_stops_move_abs);
     RUN(test_fault_notify_once);
