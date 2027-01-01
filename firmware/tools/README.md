@@ -287,3 +287,31 @@ python -m unittest discover -s tests
 ## テスト
 
 `tests/test_gui_qt.py` は `QT_QPA_PLATFORM=offscreen` で動く（PySide6 が無ければスキップ）。画面を介さない表示ロジック（操作の受付条件を含む）は `nemagui/viewstate.py`、要点パネル・名前表ブラウザ・ウォッチの判定と整形は `nemagui/summary.py`（`tests/test_gui_summary.py`）、設定タブの編集状態は `nemagui/settings_edit.py` にあり、`tests/test_gui_viewstate.py`・`tests/test_gui_settings_edit.py` で試験する。設定タブの確認ダイアログは `AppConfig.confirm`（または `SettingsTab.confirm`）で差し替えられる。
+
+# nemacheck
+
+USB 接続した基板を手早くチェックする 1 画面の GUI（開発中の不具合切り分け用、PySide6）。
+
+```powershell
+.venv\Scripts\python -m pip install -r requirements-gui.txt   # CAN も試すなら requirements-selftest.txt も
+.venv\Scripts\python -m nemacheck [--port COMx] [--sim]
+```
+
+- ポートは VID 0483 / PID 5740 を自動検出する（手動選択も可）。接続後に BOARD_ID・FW 版数・DEVICE_ID・USB 通信エラー数を表示し、接続できないときは原因の手がかりを出す。DFU 書き込み時は CAN ケーブルを抜く。
+- 結果表の FAIL には原因の候補を表示する。レポート（`report.txt`・`report.json`、形式は selftest と同じ）は実行ごとに `firmware/tools/selftest_reports/YYYYmmdd-HHMMSS/` へ保存する。
+- 「中止」（とウィンドウを閉じる操作）は STOP → DISABLE し、変更した設定を戻す。
+
+| 項目 | 初期選択 | 内容 |
+|---|---|---|
+| A 基本状態 | する | selftest の A（電源・温度・スタック・USB エラーなど） |
+| B 角度センサ | する | selftest の B（AS5600） |
+| E CAN | しない | selftest の E（CAN アダプタ `gs_usb` が必要。`--sim` では SKIP） |
+| M 動作確認 | しない | **モータが動く。** 出力軸を 開始角度 → +θ → −θ → 開始角度 と往復（θ は 1〜10°、既定 5°） |
+
+M の動作:
+
+- 実行前に毎回確認ダイアログを出す。FAULT（自動では解除しない）・VM 異常（10.8〜13.2 V の外）・センサ無効のときは動かさない。
+- MOVE_REL のステップ数は θ × GEAR_RATIO × STEPS_PER_REV × MICROSTEP / 360。電流は変えない。速度は出力軸 3 deg/s（モータ軸 0.25 rev/s と現在の MAX_SPEED を超えない）で、MAX_SPEED を一時的に変えて戻す。SAVE_SETTINGS は送らない。
+- 各区間で position 差分の一致、軸角度の回転量（±max(5° × 回転量/360°, 0.5°)）、回転方向（+step で角度が増えるのが正）を判定し、最後に開始角度へ戻ったかを確認する。回転量の不一致だけなら FAIL を記録して往復を続ける。回転方向が逆（角度の変化が 0.2° 以下を含む）・position の不一致・CMD の拒否では残りの移動を行わない。
+- FAULT・励磁切れ・タイムアウト・センサ無効・開始角度から θ+3° を超えた場合は直ちに STOP → DISABLE する。MAX_SPEED の書き込み以降は、どの経路でも最後に STOP → DISABLE して元に戻す。開始前条件の不成立・動作中の SKIP・確認の拒否・設定の不正では何も送らない（中止ボタンは常に STOP → DISABLE）。異常や中止のときは自動で戻し移動をせず、「開始角度に戻っていない」と表示する。
+- 軸の可動範囲の中心は分からないため、開始位置が端に近いと範囲を超え得る。開始前に軸の位置を確認すること。
